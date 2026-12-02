@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="槌橋泰雅のポートフォリオ。ゲームの企画書、個人開発したツール、ゲーム分析レポート。">
+<title>槌橋泰雅 ポートフォリオ</title>
+<link rel="canonical" href="https://taigatsuchihashi-create.github.io/portfolio/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:title" content="槌橋泰雅 ポートフォリオ">
+<meta property="og:description" content="槌橋泰雅のポートフォリオ。ゲームの企画書、個人開発したツール、ゲーム分析レポート。">
+<meta property="og:url" content="https://taigatsuchihashi-create.github.io/portfolio/">
+<meta name="twitter:card" content="summary">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@700;900&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@700;900&display=swap" media="print" onload="this.media='all'">
+<!-- 本文の字（Noto Sans JP）はパソコン・タブレットだけ読む。スマホは端末の字（Android＝Noto Sans CJK、iPhone＝ヒラギノ）で、読み込み後の組み直しを省く -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" media="print" onload="this.media='(min-width: 768px)'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@700;900&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" media="(min-width: 768px)"></noscript>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='3' fill='%23B3271E' transform='rotate(-4 16 16)'/%3E%3Ctext x='16' y='23' font-size='18' text-anchor='middle' fill='%23FBF3EC' font-family='serif'%3E%E9%81%8A%3C/text%3E%3C/svg%3E">
+<script>document.documentElement.classList.add("js");setTimeout(function(){if(!window.__appReady)document.documentElement.classList.remove("js")},4500)</script>
+<style>
+/* 宣紙（白い書道の紙）に墨。見せ場は大字「遊」と、そのあとに広がる墨。動きはどれも墨と紙の言葉で（にじむ・流れ込む・幕を引く・屛風を送る）。
+   色：墨・淡墨・朱（落款）・金（金箔をほんの少し）・藍（リンク）。 */
+:root{
+  --paper:#FAFAF6;
+  --paper-2:#F1F0EA;
+  --ink:#1B1916;
+  --ink-2:#47433D;
+  --ink-3:#6A655D;
+  --rule:#DCD8CE;
+  --shu:#B3271E;
+  --shu-t:#9A1F17;   /* 小さい朱の字（読みやすさの基準を満たす濃さ） */
+  --kin:#A8873A;
+  --ai:#24456F;
+  --f-mincho:"Zen Old Mincho","Hiragino Mincho ProN","Yu Mincho",serif;
+  --f-body:"Noto Sans JP","Noto Sans CJK JP","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
+  --head-h:64px;
+  --ease:cubic-bezier(.65,0,.35,1);
+  --ease-out:cubic-bezier(.16,1,.3,1);
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:var(--head-h)}
+html.lenis,html.lenis body{height:auto}
+.lenis.lenis-smooth{scroll-behavior:auto!important}
+body{margin:0; background:var(--paper); color:var(--ink); font-family:var(--f-body);
+  font-size:16px; line-height:1.95; -webkit-font-smoothing:antialiased; overflow-x:hidden;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='f'><feTurbulence type='fractalNoise' baseFrequency='.009 .12' numOctaves='3' seed='7'/><feColorMatrix values='0 0 0 0 .45  0 0 0 0 .44  0 0 0 0 .4  0 0 0 1 0'/><feComponentTransfer><feFuncA type='table' tableValues='0 0 .04 .08'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23f)'/></svg>")}
+img{max-width:100%}
+a{color:var(--ai)}
+::selection{background:var(--ink); color:var(--paper)}
+:focus-visible{outline:2px solid var(--shu); outline-offset:3px}
+[tabindex="-1"]:focus{outline:none}   /* 目次から飛んだ先の節は、フォーカスだけ移して枠は描かない */
+/* 日本語の改行を文節で（対応していないブラウザでは今までどおり） */
+h1,h2,h3,h4,.lede,.lead,.quote,.role,.fit dd,.sh p,.c-links .nm,.vt-close{word-break:auto-phrase}
+p,dd,li{text-wrap:pretty}
+
+/* ===== header ===== */
+.hd{position:fixed; inset:0 0 auto 0; z-index:50; height:calc(var(--head-h) + env(safe-area-inset-top,0px));
+  padding-top:env(safe-area-inset-top,0px); transition:background .4s, border-color .4s;
+  border-bottom:1px solid transparent}
+.hd.solid{background:color-mix(in srgb,var(--paper) 86%,transparent); backdrop-filter:blur(10px) saturate(1.2);
+  border-bottom-color:var(--rule)}
+.hd-in{max-width:1240px; margin:0 auto; height:var(--head-h); padding-inline:28px; display:flex; align-items:center; gap:28px}
+.brand{display:inline-flex; align-items:center; gap:10px; font-family:var(--f-mincho); font-weight:700;
+  font-size:16px; letter-spacing:.12em; text-decoration:none; color:var(--ink); white-space:nowrap}
+.brand .seal{display:inline-grid; place-items:center; width:24px; height:24px; background:var(--shu); color:#fff;
+  font-size:13px; letter-spacing:0; border-radius:2px; transform:rotate(-4deg)}
+.nav{margin-left:auto; display:flex; gap:28px}
+.nav a{position:relative; font-size:13.5px; font-weight:500; text-decoration:none; color:var(--ink-2); padding-block:6px; transition:color .25s}
+.nav a::after{content:""; position:absolute; left:-2px; right:-2px; bottom:0; height:5px; background:var(--ink);
+  -webkit-mask:var(--brush-mask) center/100% 100% no-repeat; mask:var(--brush-mask) center/100% 100% no-repeat;
+  clip-path:inset(0 100% 0 0); transition:clip-path .45s var(--ease)}
+.nav a:hover,.nav a.on{color:var(--ink)}
+.nav a:hover::after,.nav a.on::after{clip-path:inset(0 0 0 0)}
+.nav a.on::after{background:var(--shu)}
+/* スマホ：目次は1行で横に送る（右端を薄くして続きがあると分かるように） */
+@media (max-width:760px){
+  .hd-in{padding-inline:18px; gap:14px}
+  .nav{gap:18px; min-width:0; overflow-x:auto; scrollbar-width:none; padding-right:28px;
+    -webkit-mask:linear-gradient(90deg,#000 80%,transparent); mask:linear-gradient(90deg,#000 80%,transparent)}
+  .nav::-webkit-scrollbar{display:none}
+  .nav a{flex:none; font-size:13px; white-space:nowrap}
+}
+:root{--brush-mask:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 10' preserveAspectRatio='none'><path d='M2 6 C30 2 70 3 110 4 S180 3 198 5 L197 7 C150 8 90 9 40 8 S8 9 2 6Z'/></svg>")}
+
+/* ===== hero ===== */
+.hero{position:relative; min-height:100svh; padding:calc(var(--head-h) + 1vh) 0 clamp(28px,4vh,56px); overflow:hidden;
+  display:flex; flex-direction:column; justify-content:center}
+.hero-in{position:relative; width:100%; max-width:1240px; margin:0 auto; padding-inline:28px;
+  display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"sho vt" "foot foot"; column-gap:clamp(24px,4vw,64px); align-items:center}
+.sho{grid-area:sho; position:relative; justify-self:center; width:min(58svh,52vw,680px); aspect-ratio:1;
+  margin:0; padding:0; border:0; background:none; cursor:pointer; -webkit-tap-highlight-color:transparent}
+.sho svg,.sho canvas{position:absolute; display:block}
+.sho svg{inset:0; width:100%; height:100%; overflow:visible}
+.sho canvas{inset:-22%; width:144%; height:144%; pointer-events:none}
+.sho .glyph{fill:var(--ink)}
+.sho .wash{fill:var(--ink); opacity:0}
+.sho .hint{position:absolute; left:50%; bottom:-6px; transform:translateX(-50%); font-size:12px; color:var(--ink-2);
+  letter-spacing:.2em; opacity:0; transition:opacity .4s; white-space:nowrap}
+.sho:hover .hint,.sho:focus-visible .hint{opacity:1}
+.hanko{position:absolute; right:3%; bottom:9%; width:15%; aspect-ratio:1; background:var(--shu); color:#FBF3EC;
+  display:grid; place-items:center; font-family:var(--f-mincho); font-weight:900; font-size:clamp(14px,2.2vw,26px);
+  line-height:1.05; writing-mode:vertical-rl; letter-spacing:.06em; border-radius:3px; transform:rotate(-3deg);
+  box-shadow:0 0 0 2px var(--shu) inset; opacity:0;
+  -webkit-mask:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='r'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='3'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.2 1.9'/></filter><rect width='120' height='120' filter='url(%23r)'/></svg>") center/cover;
+          mask:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='r'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='3'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.2 1.9'/></filter><rect width='120' height='120' filter='url(%23r)'/></svg>") center/cover}
+.hanko.on{opacity:1; animation:stamp .42s cubic-bezier(.3,1.6,.5,1) both}
+@keyframes stamp{0%{opacity:0; transform:rotate(-3deg) scale(1.9)} 55%{opacity:1; transform:rotate(-3deg) scale(.94)} 100%{opacity:1; transform:rotate(-3deg) scale(1)}}
+.hero.shake .hero-in{animation:shake .26s linear}
+@keyframes shake{0%,100%{transform:none} 20%{transform:translate(3px,-2px)} 45%{transform:translate(-3px,2px)} 70%{transform:translate(2px,1px)}}
+
+h1.vt{grid-area:vt; margin:0; font-family:var(--f-mincho); font-weight:900; writing-mode:vertical-rl;
+  font-size:clamp(28px,min(3.6vw,5.4svh),54px); line-height:1.6; letter-spacing:.12em; height:max-content; align-self:center; color:var(--ink)}
+h1.vt .ch{display:inline-block}
+.js h1.vt .ch{opacity:0; filter:blur(10px); transform:translateY(-.35em)}
+h1.vt.go .ch,.js h1.vt.go .ch{animation:inkIn .9s var(--ease-out) forwards; animation-delay:var(--d)}
+@keyframes inkIn{to{opacity:1; filter:none; transform:none}}
+.hero-foot{grid-area:foot; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:clamp(24px,4vw,64px);
+  align-items:start; margin-top:clamp(18px,3vh,36px); padding-top:clamp(18px,3vh,30px); border-top:1px solid var(--rule)}
+.js .hero-foot > .cue{opacity:0; transform:translateY(16px); transition:opacity .9s var(--ease-out), transform .9s var(--ease-out)}
+.js .hero-foot.go > .cue{opacity:1; transform:none}
+.js .hero-foot.go > :nth-child(2){transition-delay:.12s}
+.hero .lede{font-size:clamp(15px,1.5vw,17.5px); line-height:2; margin:0; max-width:34em}
+.hero .who{font-size:13px; color:var(--ink-2); margin:12px 0 0; line-height:1.9}
+.hero .who b{color:var(--ink); font-family:var(--f-mincho); font-weight:700; font-size:16px; margin-right:.7em; letter-spacing:.1em}
+@media (max-width:860px){
+  .hero{min-height:auto; padding-top:calc(var(--head-h) + 16px)}
+  .hero-in{grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"sho vt" "foot foot"; column-gap:8px; padding-inline:20px}
+  .sho{width:min(68vw,460px)}
+  h1.vt{font-size:clamp(20px,5.6vw,34px); line-height:1.55; letter-spacing:.1em}
+  .hero-foot{grid-template-columns:1fr}
+}
+
+/* 下へ：墨の線が伸び、先から雫が落ちる */
+.cue{display:flex; align-items:flex-end; gap:14px; text-decoration:none; color:var(--ink); align-self:start; padding-top:2px}
+.cue-t{writing-mode:vertical-rl; font-family:var(--f-mincho); font-weight:700; font-size:14px; letter-spacing:.5em}
+.cue-l{position:relative; width:2px; height:clamp(70px,11vh,120px); background:linear-gradient(var(--ink),var(--ink)) top/100% 0 no-repeat}
+.cue-l i{position:absolute; left:50%; top:0; width:7px; height:9px; margin-left:-3.5px; border-radius:50% 50% 50% 50%/60% 60% 40% 40%; background:var(--ink); opacity:0}
+.hero-foot.go .cue-l{animation:cueLine 2.6s var(--ease) infinite}
+.hero-foot.go .cue-l i{animation:cueDrop 2.6s var(--ease) infinite}
+@keyframes cueLine{0%{background-size:100% 0} 45%{background-size:100% 100%; background-position:top} 55%{background-size:100% 100%; background-position:bottom} 100%{background-size:100% 0; background-position:bottom}}
+@keyframes cueDrop{0%,40%{opacity:0; transform:translateY(0)} 48%{opacity:1; transform:translateY(calc(clamp(70px,11vh,120px) - 6px))} 75%{opacity:0; transform:translateY(calc(clamp(70px,11vh,120px) + 26px)) scaleY(1.3)} 100%{opacity:0}}
+.cue:hover .cue-t{color:var(--shu)}
+
+/* ===== bands ===== */
+.band{position:relative; padding-block:clamp(72px,10vw,132px)}
+.band.tint{background-color:var(--paper-2)}
+.in{max-width:1240px; margin:0 auto; padding-inline:28px}
+.narrow{max-width:900px}
+
+/* 節の見出し：墨の大きな字＋朱の筆の一線 */
+.sh{margin-bottom:clamp(36px,5vw,60px)}
+.sh h2{font-family:var(--f-mincho); font-weight:900; font-size:clamp(28px,4vw,48px); line-height:1.35; margin:0;
+  letter-spacing:.08em; text-wrap:balance}
+.sh p{margin:16px 0 0; color:var(--ink-2); max-width:40em}
+.rule{display:block; width:clamp(90px,12vw,150px); height:16px; margin:0 0 14px; color:var(--shu); overflow:visible}
+.rule path{fill:currentColor}
+.js .rule{clip-path:inset(0 100% 0 0); transition:clip-path 1s var(--ease) .1s}
+.js .sh.is-visible .rule{clip-path:inset(0 -4% 0 0)}
+.js .sh h2{clip-path:inset(0 0 100% 0); transform:translateY(.3em); transition:clip-path 1s var(--ease-out) .2s, transform 1s var(--ease-out) .2s}
+.js .sh.is-visible h2{clip-path:inset(-10% -2% -20% 0); transform:none}
+
+/* ===== work rows ===== */
+.work{display:grid; grid-template-columns:1fr 1fr; gap:clamp(28px,4.5vw,64px); align-items:start;
+  padding-block:clamp(40px,5.5vw,64px); border-top:1px solid var(--rule)}
+.work:first-of-type{border-top:0; padding-top:0}
+.work.flip .media{order:2}
+.work .body{min-width:0}
+.work h3{font-family:var(--f-mincho); font-weight:900; font-size:clamp(23px,2.9vw,34px); line-height:1.45; margin:0 0 6px;
+  letter-spacing:.04em; text-wrap:balance}
+.role{font-size:13px; color:var(--shu-t); font-weight:500; margin:0 0 22px; letter-spacing:.04em}
+.work p{margin:0 0 16px}
+.work p:last-of-type{margin-bottom:0}
+@media (max-width:860px){ .work{grid-template-columns:1fr} .work.flip .media{order:0} }
+
+/* 図版は襖が左右に開いて現れる */
+.media{min-width:0; display:grid; gap:14px}
+.media figure{position:relative; margin:0; min-width:0}
+.media .fr{position:relative; overflow:hidden; padding:clamp(14px,1.8vw,22px); background:#EEEBE2; border:3px solid var(--ink);
+  box-shadow:0 22px 44px -28px rgba(27,25,22,.55)}
+.media .fr img{outline:1.5px solid var(--kin); outline-offset:5px}
+.media figure > img{border:1px solid var(--rule)}
+.media img{display:block; width:100%; height:auto; transition:transform .8s var(--ease-out)}
+.media figure:hover img{transform:scale(1.025)}
+.media figcaption{font-size:12px; color:var(--ink-2); margin-top:8px}
+.js .media .fr::before,.js .media .fr::after{content:""; position:absolute; top:0; bottom:0; width:50.5%; z-index:2;
+  background:var(--paper-2) radial-gradient(circle at var(--hx) 50%, rgba(27,25,22,.22) 0 7px, rgba(27,25,22,.08) 8px 9px, transparent 10px);
+  box-shadow:inset 0 0 0 1px var(--rule); transition:transform 1.25s var(--ease) var(--d,0s)}
+.js .media .fr::before{left:0; --hx:88%}
+.js .media .fr::after{right:0; --hx:12%}
+.js .media figure.is-visible .fr::before{transform:translateX(-101%)}
+.js .media figure.is-visible .fr::after{transform:translateX(101%)}
+.js .media .fr img{transform:scale(1.06); transition:transform 1.6s var(--ease-out) calc(var(--d,0s) + .2s)}
+.js .media figure.is-visible .fr img{transform:none}
+.js .media figure.is-visible:hover .fr img{transform:scale(1.025); transition-delay:0s}
+
+.fit{margin:0 0 24px; border-top:1px solid var(--rule)}
+.fit div{display:grid; grid-template-columns:7.5em 1fr; gap:14px; padding:11px 0; border-bottom:1px solid var(--rule)}
+.fit dt{font-size:12.5px; font-weight:700; color:var(--shu-t); padding-top:4px; letter-spacing:.04em}
+.fit dd{margin:0; font-size:16px; line-height:1.85}
+
+.ba{grid-column:1/-1; order:3; border-top:1px dashed var(--rule); padding-top:clamp(26px,3.5vw,38px)}
+.ba h4{font-family:var(--f-mincho); font-weight:900; font-size:20px; margin:0 0 8px; letter-spacing:.06em}
+.ba > p{margin:0 0 20px; max-width:46em; color:var(--ink-2); font-size:15px}
+.ba .media{grid-template-columns:1fr 1fr; gap:clamp(16px,2.4vw,28px); align-items:start}
+.ba figcaption b{color:var(--shu); font-weight:700; margin-right:.5em}
+
+.quote{position:relative; margin:22px 0; padding:4px 0 4px 26px; font-family:var(--f-mincho); font-weight:700;
+  font-size:clamp(17px,1.8vw,20px); line-height:1.9}
+.quote::before{content:""; position:absolute; left:0; top:.2em; bottom:.2em; width:5px; background:var(--ink); border-radius:3px;
+  -webkit-mask:linear-gradient(180deg,#000 70%,rgba(0,0,0,.35)); mask:linear-gradient(180deg,#000 70%,rgba(0,0,0,.35))}
+.metrics{display:flex; flex-wrap:wrap; gap:0; margin:24px 0 0}
+.metrics div{flex:1 1 110px; min-width:0; padding:4px 16px; border-left:1px solid var(--rule)}
+.metrics div:first-child{padding-left:0; border-left:0}
+.metrics:has(div:only-child){display:inline-flex}
+.metrics b{display:block; font-family:var(--f-mincho); font-weight:900; font-size:23px; font-variant-numeric:tabular-nums; line-height:1.3}
+.metrics span{display:block; font-size:12px; color:var(--ink-2); margin-top:3px}
+.stack{font-size:12.5px; color:var(--ink-3); margin:18px 0 0}
+.pts{list-style:none; padding:0; margin:14px 0 0}
+.pts li{position:relative; padding-left:22px; margin-bottom:8px}
+.pts li::before{content:""; position:absolute; left:3px; top:.85em; width:9px; height:9px; background:var(--ink); border-radius:50% 40% 55% 45%; transform:rotate(20deg)}
+
+.links{display:flex; flex-wrap:wrap; gap:10px; margin:26px 0 0}
+.lnk{position:relative; display:inline-block; font-size:14px; font-weight:700; text-decoration:none; padding:13px 24px;
+  color:var(--paper); background:var(--ink); overflow:hidden; isolation:isolate; transition:color .35s}
+.lnk::before{content:""; position:absolute; inset:0; z-index:-1; background:var(--shu);
+  clip-path:inset(0 100% 0 0); transition:clip-path .5s var(--ease)}
+.lnk:hover::before,.lnk:focus-visible::before{clip-path:inset(0 0 0 0)}
+
+/* ===== about ===== */
+.about{display:grid; grid-template-columns:1.1fr .9fr; gap:clamp(30px,5vw,80px); align-items:start}
+.about .txt p{margin:0 0 18px; max-width:34em}
+.about .txt p:last-child{margin-bottom:0}
+.about .txt .lead{font-family:var(--f-mincho); font-weight:700; font-size:clamp(20px,2.3vw,25px); line-height:1.8}
+.tl{list-style:none; margin:0; padding:0; position:relative}
+.tl::before{content:""; position:absolute; left:5px; top:10px; bottom:10px; width:2px; background:var(--ink);
+  transform-origin:top; transform:scaleY(var(--tlp,1))}
+.tl li{position:relative; display:grid; grid-template-columns:8em 1fr; gap:14px; padding:0 0 22px 28px; font-size:14.5px; line-height:1.8}
+.tl li::before{content:""; position:absolute; left:0; top:.55em; width:12px; height:12px; border-radius:50%; background:var(--paper); box-shadow:0 0 0 2px var(--ink)}
+.tl li:last-child::before{background:var(--shu); box-shadow:0 0 0 2px var(--shu)}
+.tl time{font-size:13px; font-weight:700; font-variant-numeric:tabular-nums; padding-top:1px}
+@media (max-width:860px){ .about{grid-template-columns:1fr} .ba .media{grid-template-columns:1fr} }
+@media (max-width:440px){ .tl li,.fit div{grid-template-columns:1fr; gap:2px} }
+
+/* ===== approach：手順。1行ずつ大きく、番号は朱の漢数字 ===== */
+.grid4{display:grid; grid-template-columns:1fr; gap:0; border-top:2px solid var(--ink)}
+.card{display:grid; grid-template-columns:clamp(64px,8vw,110px) minmax(0,1fr) minmax(0,1fr); gap:clamp(16px,3vw,48px);
+  padding:clamp(24px,3vw,36px) 0; border-bottom:1px solid var(--rule); align-items:start; min-width:0}
+.card .n{grid-row:1/3; font-family:var(--f-mincho); font-size:clamp(48px,6vw,84px); font-weight:900; color:var(--shu); line-height:.95}
+.card h3{font-family:var(--f-mincho); font-weight:900; font-size:clamp(21px,2.4vw,28px); margin:0 0 8px; line-height:1.45; letter-spacing:.06em}
+.card > p:not(.ev){margin:0; font-size:16px; line-height:1.9; color:var(--ink); grid-column:2}
+.card .ev{grid-column:3; grid-row:1/3; margin:0; padding:0 0 0 clamp(16px,2vw,28px); border-left:1px solid var(--rule); font-size:16px; line-height:1.9; color:#3E3A34}
+.card .ev b{display:block; font-weight:700; font-size:12.5px; color:var(--shu-t); margin:0 0 6px}
+@media (max-width:860px){ .card{grid-template-columns:56px minmax(0,1fr)} .card .ev{grid-column:2; grid-row:auto; border-left:0; padding:12px 0 0; border-top:1px dashed var(--rule)} }
+
+/* ===== 分析：墨の帯（ページの中で一か所だけ黒地） ===== */
+.band.ink{background:var(--ink); color:#ECE9E1}
+.band.ink .sh p,.band.ink p{color:#D9D5CB}
+.band.ink .sh h2{color:#FAFAF6}
+.band.ink .lnk{background:#FAFAF6; color:var(--ink)}
+.band.ink .lnk:hover{color:#FAFAF6}
+.band.ink .wm{fill:#FAFAF6; opacity:.06}
+
+/* ===== 節の扉の大字（薄い墨） ===== */
+.band{overflow:hidden}
+.band > .in{position:relative; z-index:1}
+.wm{position:absolute; right:-4vw; top:clamp(-40px,-3vw,0px); width:clamp(260px,38vw,560px); height:auto; fill:var(--ink); opacity:.05; pointer-events:none; z-index:0}
+.band.tint .wm{opacity:.06}
+#works .wm{right:auto; left:1vw; top:-1vw; width:clamp(220px,24vw,360px)}
+#tools .wm{right:auto; left:-6vw}
+
+
+
+/* ===== contact：締め。縦書きの一言・連絡先・朱の印 ===== */
+#contact{padding-block:clamp(90px,12vw,160px)}
+.contact{display:grid; grid-template-columns:auto minmax(0,1fr); gap:clamp(28px,5vw,80px); align-items:center}
+.vt-close{margin:0; writing-mode:vertical-rl; font-family:var(--f-mincho); font-weight:900; font-size:clamp(26px,3.2vw,44px);
+  line-height:1.6; letter-spacing:.14em; color:var(--ink); align-self:stretch}
+.contact h2{font-family:var(--f-mincho); font-weight:900; font-size:clamp(28px,4vw,48px); margin:0 0 12px; letter-spacing:.1em}
+.mail{font-family:var(--f-mincho); font-size:clamp(18px,2.4vw,28px); font-weight:700; word-break:break-all; margin:0; letter-spacing:.02em}
+.c-links{list-style:none; margin:26px 0 0; padding:0; border-top:1px solid var(--rule)}
+.c-links li{border-bottom:1px solid var(--rule)}
+.c-links a{display:flex; align-items:center; gap:14px; padding:16px 0; color:var(--ink); text-decoration:none; font-size:16px; transition:color .25s, padding .35s var(--ease)}
+.c-links .tag{flex:none; display:inline-grid; place-items:center; min-width:44px; height:24px; padding:0 6px; border:1.5px solid var(--shu); color:var(--shu-t); font-size:12px; font-weight:700; letter-spacing:.06em}
+.c-links a::after{content:""; margin-left:auto; width:22px; height:8px; background:currentColor; opacity:.35;
+  -webkit-mask:var(--brush-mask) center/100% 100% no-repeat; mask:var(--brush-mask) center/100% 100% no-repeat; transition:opacity .25s, transform .35s var(--ease)}
+.c-links a:hover::after{opacity:1; transform:translateX(6px)}
+.c-links a:hover{color:var(--shu); padding-left:10px}
+button{font-family:var(--f-body)}
+.mail-row{display:flex; flex-wrap:wrap; align-items:center; gap:18px 26px}
+#copy{position:relative; width:96px; height:96px; border:0; cursor:pointer; background:var(--shu); color:#FBF3EC; flex:none;
+  font-family:var(--f-mincho); font-weight:900; font-size:15px; line-height:1.35; letter-spacing:.1em; border-radius:4px;
+  transform:rotate(-4deg); transition:transform .25s cubic-bezier(.3,1.6,.5,1), box-shadow .25s}
+#copy:hover{transform:rotate(-4deg) scale(1.05)}
+#copy:active{transform:rotate(-4deg) scale(.94)}
+#copy.done{box-shadow:0 0 0 10px rgba(179,39,30,.12)}
+@media (max-width:560px){ .vt-close{font-size:22px} }
+
+footer{border-top:1px solid var(--rule); color:var(--ink-2); padding-block:34px}
+footer .in{display:flex; flex-wrap:wrap; gap:12px 28px; align-items:center; font-size:12px}
+footer .sp{margin-left:auto}
+footer .rights{margin-top:18px; padding-top:16px; border-top:1px solid var(--rule); font-size:12px; line-height:2.05; max-width:80ch}
+footer .rights p{margin:0 0 5px}
+footer .rights a{color:inherit; text-decoration:underline}
+
+/* ===== 出てくる動き（JS が .js を付けたときだけ） ===== */
+.js .rev{opacity:0; transform:translateY(36px); transition:opacity 1s var(--ease-out) var(--d,0s), transform 1s var(--ease-out) var(--d,0s)}
+.js .rev.is-visible{opacity:1; transform:none}
+
+/* ===== カーソル：筆先（マウスのときだけ） ===== */
+#ink{position:fixed; inset:0; width:100vw; height:100vh; pointer-events:none; z-index:60}
+.gs .sh h2{clip-path:none!important; transform:none!important}
+.sc{display:inline-block}
+#trail{position:fixed; inset:0; width:100vw; height:100vh; pointer-events:none; z-index:70}
+.tip{position:fixed; left:0; top:0; z-index:80; width:10px; height:10px; margin:-5px 0 0 -5px; border-radius:50%;
+  background:var(--ink); pointer-events:none; opacity:0; transition:opacity .2s, width .25s, height .25s, margin .25s, background .25s}
+.tip.on{opacity:1}
+.tip.hot{width:30px; height:30px; margin:-15px 0 0 -15px; background:color-mix(in srgb,var(--shu) 85%,transparent)}
+@media (hover:none),(pointer:coarse){ #trail,.tip{display:none} }
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001s!important; animation-delay:0s!important; transition-duration:.001s!important; transition-delay:0s!important}
+  #trail,.tip{display:none}
+  .cue-l,.cue-l i{animation:none!important}
+}
+
+/* ===== 2026-12 強化：墨の流体・屛風・墨の幕・実演 ===== */
+.wm svg{display:block; width:100%; height:auto; transform-origin:50% 50%}
+.hero .fluid{position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:0; display:block}
+.hero-in{z-index:1}
+/* WebGL が使えない・動きを減らす設定のとき：静かな墨のにじみ（静止画） */
+.hero.no-fluid{background-image:
+  radial-gradient(ellipse 38% 30% at 24% 40%, rgba(27,25,22,.075), transparent 70%),
+  radial-gradient(ellipse 22% 18% at 31% 56%, rgba(27,25,22,.05), transparent 72%),
+  radial-gradient(ellipse 30% 22% at 78% 74%, rgba(27,25,22,.04), transparent 70%)}
+
+/* 読んだ量：見出しの下を朱の細い筆が走る */
+.hd .prog{position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--shu); transform:scaleX(0); transform-origin:0 50%;
+  pointer-events:none; -webkit-mask:linear-gradient(90deg,#000 0 92%,transparent); mask:linear-gradient(90deg,#000 0 92%,transparent)}
+
+/* 屛風：つくったツールの一覧。広い画面は縦スクロールで横へ流れ、狭い画面は指で横に送る */
+.byobu{margin:0 calc(50% - 50vw) clamp(56px,8vw,110px); padding:8px 0 18px; perspective:1600px; overflow-x:auto; scroll-snap-type:x mandatory;
+  scrollbar-width:thin; -webkit-overflow-scrolling:touch}
+.byobu-track{list-style:none; margin:0; padding:0 max(28px,calc(50vw - 600px)); display:flex; gap:0; width:max-content}
+.pn{position:relative; width:clamp(240px,26vw,330px); scroll-snap-align:center; transform-style:preserve-3d; transform-origin:50% 50%;
+  background:#FCFBF7; border:1px solid var(--rule); border-left:0; --shade:0}
+.pn:first-child{border-left:1px solid var(--rule)}
+.pn::before{content:""; position:absolute; top:0; bottom:0; left:-1px; width:1px; background:linear-gradient(var(--kin),rgba(168,135,58,.2) 40%,var(--kin)); z-index:2}
+.pn:first-child::before{display:none}
+.pn::after{content:""; position:absolute; inset:0; background:var(--ink); opacity:var(--shade); pointer-events:none}
+.pn a{display:grid; grid-template-rows:auto auto auto 1fr; gap:4px; height:100%; padding:20px 20px 24px; color:var(--ink); text-decoration:none}
+.pn-no{font-family:var(--f-mincho); font-weight:900; font-size:22px; color:var(--shu); line-height:1}
+.pn-img{display:block; margin:10px 0 12px; overflow:hidden; aspect-ratio:16/10; background:#EEEBE2; border:1px solid var(--rule)}
+.pn-img img{display:block; width:100%; height:100%; object-fit:cover; object-position:top left; transition:transform .9s var(--ease-out)}
+.pn b{font-family:var(--f-mincho); font-weight:700; font-size:18px; line-height:1.5}
+.pn-c{font-size:13px; color:var(--ink-2); line-height:1.75}
+.pn a:hover .pn-img img,.pn a:focus-visible .pn-img img{transform:scale(1.05)}
+.pn a:hover b{color:var(--shu-t)}
+.byobu.pinned{overflow:visible; scroll-snap-type:none; height:100svh; display:flex; align-items:center; margin-bottom:0}
+.byobu.pinned .byobu-track{will-change:transform}
+.byobu.pinned .pn{width:clamp(280px,27vw,360px)}
+@media (max-width:960px){ .pn{border-left:1px solid var(--rule); margin-right:12px} .pn::before{display:none} }
+
+/* 分析の帯：墨が上から流れ込む（JS が動くときだけ） */
+.band.ink.flood-on{background:transparent; isolation:isolate}
+.band.ink.flood-on .flood{position:absolute; inset:-2px 0 0; background:var(--ink); clip-path:url(#floodClip); -webkit-clip-path:url(#floodClip); z-index:-1; pointer-events:none}
+
+/* 目次から飛ぶときの墨の幕 */
+.wipe{position:fixed; inset:0; z-index:90; background:var(--ink); clip-path:url(#wipeClip); -webkit-clip-path:url(#wipeClip); visibility:hidden;
+  display:grid; place-items:center; pointer-events:none}
+.wipe svg{width:min(52vmin,440px); height:auto; fill:#FAFAF6; opacity:0}
+
+/* 実演：共通 */
+.demo{margin:26px 0 22px; padding:20px clamp(16px,2vw,24px) 16px; background:#FCFBF7; border:1px solid var(--rule); border-top:3px solid var(--ink); position:relative}
+.demo figcaption,.demo .q-lg{font-size:13.5px; color:var(--ink-2); margin:0 0 12px; line-height:1.7}
+.demo figcaption b,.demo .q-lg b{display:inline-block; margin-right:.8em; padding:1px 8px; background:var(--shu); color:#FBF3EC; font-size:12px; font-weight:700; letter-spacing:.12em; vertical-align:1px}
+.demo .src{font-size:12px; color:var(--ink-3); margin:12px 0 0; line-height:1.7; overflow-wrap:anywhere}
+
+/* 実演1：推移グラフ */
+.dc-plot{position:relative; display:none}
+.demo-chart.on .dc-plot{display:block}
+.dc-plot svg{display:block; width:100%; height:auto; overflow:visible; touch-action:pan-y}
+.dc-base{stroke:var(--rule); stroke-width:1; fill:none}
+.dc-wash{fill:none; stroke:rgba(27,25,22,.08); stroke-width:16; stroke-linecap:round; stroke-linejoin:round}
+.dc-line{fill:none; stroke:var(--ink); stroke-width:3.2; stroke-linecap:round; stroke-linejoin:round; transition:stroke-dashoffset 2.2s cubic-bezier(.5,.05,.2,1)}
+.dc-wash,.dc-pt{transition:opacity .8s ease 1.4s}
+.demo-chart.wait .dc-line,.demo-chart.draw .dc-line{stroke-dasharray:1 1}
+.demo-chart.wait .dc-line{stroke-dashoffset:1}
+.demo-chart.draw .dc-line{stroke-dashoffset:0}
+.dc-grid{stroke:var(--rule); stroke-width:1; stroke-dasharray:2 4; fill:none}
+.dc-ax{font-size:12px; fill:var(--ink-3); font-family:var(--f-body)}
+.demo-chart.wait .dc-wash,.demo-chart.wait .dc-pt{opacity:0}
+.dc-pt circle{fill:var(--paper); stroke:var(--ink); stroke-width:2; transition:fill .2s}
+.dc-pt.on circle{fill:var(--shu); stroke:var(--shu)}
+.dc-pt text{font-size:13px; fill:var(--ink-2); text-anchor:middle; font-family:var(--f-body)}
+.dc-tip{position:absolute; margin:0!important; white-space:pre-line; max-width:100%; padding:4px 10px; background:var(--ink); color:#FAFAF6;
+  font-size:12.5px; line-height:1.6; pointer-events:none; opacity:0; transition:opacity .2s}
+.dc-tip.on{opacity:1}
+.dc-data{width:100%; border-collapse:collapse; font-size:13px; margin-top:10px}
+.dc-data caption{text-align:left; font-size:12px; color:var(--ink-3); padding-bottom:4px}
+.dc-data th,.dc-data td{padding:4px 6px; border-bottom:1px solid var(--rule); text-align:left; font-weight:400}
+.dc-data td{text-align:right; font-variant-numeric:tabular-nums}
+.dc-data tbody tr:focus-visible{outline-offset:-2px}
+.demo-chart.on .dc-data{font-size:12px; color:var(--ink-2)}
+
+/* 実演2：ケース問題 */
+.q-set{font-size:14.5px; line-height:1.85}
+.q-tab{width:100%; border-collapse:collapse; font-size:12.5px; line-height:1.6; margin:4px 0 14px}
+.q-tab th,.q-tab td{padding:6px; border-bottom:1px solid var(--rule); text-align:left; vertical-align:top}
+.q-tab thead th{font-weight:700; color:var(--ink-2); font-size:12px}
+.q-tab tbody th{font-weight:700; white-space:nowrap}
+.q-ask{font-family:var(--f-mincho); font-weight:700; font-size:17px; margin:0 0 10px!important}
+.q-opts{display:none; grid-template-columns:1fr 1fr; gap:8px}
+.demo-q.on .q-opts{display:grid}
+.demo-q.on .q-ans{display:none}
+.q-opts button{font:inherit; font-size:14px; text-align:left; padding:10px 12px; background:var(--paper); color:var(--ink); border:1px solid var(--ink-3); cursor:pointer;
+  transition:background .2s, color .2s, border-color .2s}
+.q-opts button:hover{border-color:var(--ink); background:#F3F1EA}
+.q-opts button.pick{background:var(--ink); color:#FAFAF6; border-color:var(--ink)}
+.q-res{min-height:1.5em; margin:12px 0 0!important; font-size:14px; line-height:1.85}
+.q-res.in{animation:qin .5s var(--ease-out)}
+.q-g{display:inline-grid; place-items:center; width:1.9em; height:1.9em; margin-right:.5em; border:2px solid var(--ink-2); border-radius:50%; font-size:14px; vertical-align:-.15em}
+.q-g.best{border-color:var(--shu); color:var(--shu)}
+.q-why{display:block; margin-top:6px; padding-left:10px; border-left:2px solid var(--kin); color:var(--ink-2); font-size:13.5px}
+.q-ans{font-size:14px}
+.q-ans summary{cursor:pointer; color:var(--ai)}
+@keyframes qin{from{opacity:0; transform:translateY(6px)}to{opacity:1; transform:none}}
+@media (max-width:520px){ .q-opts{grid-template-columns:1fr} .q-tab{font-size:12px} .q-tab thead{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0)} .q-tab tr{display:block; padding:8px 0; border-bottom:1px solid var(--rule)} .q-tab tbody th,.q-tab td{display:block; border:0; padding:1px 0} .q-tab td::before{content:attr(data-l)'：'; color:var(--ink-3)} }
+
+/* 読み上げ専用（画面には出さない） */
+.skip{position:fixed; left:12px; top:-60px; z-index:1000; padding:10px 16px; background:var(--ink); color:#FBF3EC; text-decoration:none; border-radius:2px}
+.skip:focus{top:12px}
+#main:focus{outline:none}
+.sr-only{position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0}
+
+</style>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+
+<header class="hd">
+  <div class="hd-in">
+    <a class="brand" href="#top"><span class="seal" aria-hidden="true">槌</span>槌橋 泰雅</a>
+    <nav class="nav" aria-label="ページ内の目次">
+      <a href="#about">自己紹介</a>
+      <a href="#works">企画書</a>
+      <a href="#tools">開発</a>
+      <a href="#analysis">分析</a>
+      <a href="#approach">進め方</a>
+      <a href="#contact">連絡先</a>
+    </nav>
+  </div>
+  <i class="prog" aria-hidden="true"></i>
+</header>
+
+<main id="main" tabindex="-1">
+<section class="hero" id="top">
+  <div class="hero-in">
+    <button class="sho" type="button" aria-label="大字「遊」をもう一度書く">
+      <canvas aria-hidden="true"></canvas>
+      <svg aria-hidden="true" focusable="false"></svg>
+      <span class="hanko" aria-hidden="true">泰雅</span>
+      <span class="hint" aria-hidden="true">押すと、もう一度書く</span>
+    </button>
+    <h1 class="vt">面白さを分析して、<br>自分の手で形にする。</h1>
+    <div class="hero-foot">
+      <div>
+        <p class="lede">遊んだゲームの面白さを分解して企画書に書き、気になったことは自分でツールを作って確かめてきました。ここには企画書2本、自分で作ったツール5本、ゲームの分析レポート1本を載せています。</p>
+        <p class="who"><b>槌橋 泰雅</b>2028年卒　関西学院大学 国際学部 国際学科 3年　／　カウナス工科大学（リトアニア）交換留学　／　TOEIC L&amp;R 785・IELTS 5.5</p>
+      </div>
+      <a class="cue" href="#about" aria-label="自己紹介へ進む"><span class="cue-t">下へ</span><span class="cue-l" aria-hidden="true"><i></i></span></a>
+    </div>
+  </div>
+</section>
+
+<section class="band tint" id="about">
+  <div class="in">
+    <div class="sh">
+      <div class="rule"></div>
+      <h2>自己紹介</h2>
+    </div>
+    <div class="about">
+      <div class="txt">
+        <p class="lead">好きなゲームほど、どこが効いているのかを数字で確かめたくなります。</p>
+        <p>対戦データを集めるツールを作ったのも、企画書の市場分析を公表された数字だけで書いたのも、そのためです。</p>
+        <p>リトアニアに留学していたとき、現地の友人と日本語版の『桃太郎電鉄』を20年モードで遊びました。私が通訳しながら進めて、気づけば朝になっていました。言葉も文化も違う相手と、同じ画面で笑い合える。ゲームはそれを届けられるものだと、そのとき実感しました。</p>
+        <p>遊ぶ人の行動をデータで確かめながら、国や言葉を越えて遊ばれるゲームを企画できる人になりたいと考えています。</p>
+      </div>
+      <ol class="tl">
+        <li><time>2024年4月</time><span>関西学院大学 国際学部に入学。Unity と C# でゲームを作り始める</span></li>
+        <li><time>2025年7〜9月</time><span>フィリピンで語学留学</span></li>
+        <li><time>2026年1〜6月</time><span>カウナス工科大学（リトアニア）情報学部に交換留学。C#・Python・システムシミュレーションを英語で履修</span></li>
+        <li><time>2026年6月</time><span>社外の企画書ワークショップに企画書を応募・提出</span></li>
+        <li><time>2026年9月</time><span>選ばれて特別回に参加し、社員の方に企画書を直接見ていただく</span></li>
+        <li><time>2026年10月</time><span>指摘をもとに、企画書を全面的に作り直す</span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="works">
+  <div class="in">
+    <div class="sh">
+      <div class="rule"></div>
+      <h2>企画書</h2>
+      <p>どちらも全ページをPDFで公開しています。</p>
+    </div>
+
+    <article class="work">
+      <div class="body">
+        <h3>ふくらめ！ドカンボール</h3>
+        <p class="role">要件企画書 / 小学3年生向け・3分で決着する架空のスポーツ</p>
+        <p>玉を相手ゴールに運べば点になる、2対2の3分勝負です。「小学3年生」「架空のスポーツ」「3分で決着」という3つの要件を分解し、ルールを1行で言い切れるところまで削りました。小学3年生は、説明が長かったりルールが多かったりすると覚えられないので、読む前にやって分かることが必要だと考えたからです。だから、遊びの深さをルールの数ではなく、たった1つのジレンマから生まれる読み合いで作っています。</p>
+        <p class="quote">玉は持っているほどふくらんで高得点になる。でも、ふくらむほど足が遅くなり、当てられると割れて相手の点になる。</p>
+        <p>「当てられる」とは、追う側にタックルされることです。持つ側は「もう少しふくらませるか、今すぐゴールに向かうか」、追う側は「いつタックルしに行くか」。この読み合いが両方に同時に生まれます。核の1行ルールは変えずに、コートの仕掛けや玉の種類で遊びを広げる拡張案も、企画書に入れています。</p>
+        <div class="links"><a class="lnk solid" href="docs/dokanball.pdf">企画書を読む（PDF・9ページ）</a></div>
+      </div>
+      <div class="media">
+        <figure><img src="assets/img/dokan_cover.webp" width="1100" height="619" loading="lazy" decoding="async" alt="『ふくらめ！ドカンボール』企画書の表紙"><figcaption>表紙</figcaption></figure>
+        <figure><img src="assets/img/dokan_rule.webp" width="1100" height="619" loading="lazy" decoding="async" alt="ターゲットと企画の核となるルールを示したページ"><figcaption>ターゲットと企画の核</figcaption></figure>
+      </div>
+    </article>
+
+    <article class="work flip">
+      <div class="media">
+        <figure><img src="assets/img/real_cover.webp" width="1100" height="619" loading="lazy" decoding="async" alt="『リアルか、超次元か』企画書の表紙"><figcaption>表紙</figcaption></figure>
+        <figure><img src="assets/img/real_hero.webp" width="1100" height="619" loading="lazy" decoding="async" alt="戦術の組み立てからシュートまでの流れを図示したページ"><figcaption>面白さの核となる一瞬</figcaption></figure>
+        <figure><img src="assets/img/real_extra.webp" width="1100" height="619" loading="lazy" decoding="async" alt="ターゲットの母数を公表データで示したページ"><figcaption>ターゲットの母数</figcaption></figure>
+      </div>
+      <div class="body">
+        <h3>リアルか、超次元か</h3>
+        <p class="role">オリジナル企画書 / サッカーゲーム</p>
+        <p>サッカーゲームは、リアルを追求するほど操作が難しくなって離れられ、派手にするほど競技性が薄れます。その間は誰もいない「空白」に見えますが、実際は両方を求める人の「重なり」です。派手に決めたい、でも運で決まったとは思われたくない。この二つは同じ人の中に同時にあります。そこで、必殺技の基本は相手の操作を奪わない「底上げ」にし、相手に干渉する大技はスタミナを大きく使う、よけられる切り札に絞りました。どちらも試合を止めずに発動します。撃てる回数はスタミナで縛り、「いつ撃つか」の判断そのものを実力にしています。</p>
+        <p>市場の主張は、公表されている数字だけで裏を取っています。推測で埋めず、顧客数そのものではない数字は代理指標だと明記しました。この企画書は、社外のワークショップでもらった指摘をもとに作り直した版です。指摘は、文字で詰めすぎている、なぜ面白いのかを自分で主張できていない、両極端にいるお客さんを連れてこられるか、という趣旨でした。そこで、面白さの核を1枚で言い切るページをコンセプトの次に置き、文章を削って図を増やし、何を捨てて何を残すかをはっきり書きました。</p>
+        <div class="links"><a class="lnk solid" href="docs/real-or-ultra.pdf">企画書を読む（PDF・15ページ）</a></div>
+      </div>
+      <div class="ba">
+        <h4>作り直す前と後</h4>
+        <p>市場の真ん中を「誰もいない空白」と書いていたのを、「両方を求める同じ人がいる重なり」に書き直しました。どちらも市場分析のページです。</p>
+        <div class="media">
+          <figure><img src="assets/img/real_before.webp" width="900" height="301" loading="lazy" decoding="async" alt="作り直す前の市場分析。リアル路線と超次元路線の間を「融合領域（空白）」と書いている"><figcaption><b>前</b>ワークショップに出した版（2026年6月・5ページ）</figcaption></figure>
+          <figure><img src="assets/img/real_after.webp" width="900" height="506" loading="lazy" decoding="async" alt="作り直した後の市場分析。真ん中を「重なる領域」とし、両方を求める同じ人を狙うと書いている"><figcaption><b>後</b>作り直した版（2026年10月・15ページ）</figcaption></figure>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="band tint" id="tools">
+  <div class="in">
+    <div class="sh">
+      <div class="rule"></div>
+      <h2>つくったツール</h2>
+      <p>5本とも、まず自分で使う道具として作りました。</p>
+    </div>
+
+    <nav class="byobu" aria-label="つくったツールの一覧">
+      <ol class="byobu-track">
+        <li class="pn"><a href="#t-brawl"><span class="pn-no" aria-hidden="true">壱</span><span class="pn-img"><img src="assets/img/shot_brawl.webp" width="800" height="500" loading="lazy" decoding="async" alt=""></span><b>ブロスタ ピック提案</b><span class="pn-c">マップごとの勝率でピックを提案</span></a></li>
+        <li class="pn"><a href="#t-dame"><span class="pn-no" aria-hidden="true">弐</span><span class="pn-img"><img src="assets/img/shot_dame.webp" width="800" height="500" loading="lazy" decoding="async" alt=""></span><b>ダメージ計算</b><span class="pn-c">対戦中にダメージと確定数をすぐ出す</span></a></li>
+        <li class="pn"><a href="#t-pogo"><span class="pn-no" aria-hidden="true">参</span><span class="pn-img"><img src="assets/img/shot_pogo.webp" width="800" height="500" loading="lazy" decoding="async" alt=""></span><b>Pokémon GO 個体値</b><span class="pn-c">CP・HP・強化状況から個体値を逆算</span></a></li>
+        <li class="pn"><a href="#t-prism"><span class="pn-no" aria-hidden="true">肆</span><span class="pn-img"><img src="assets/img/shot_prism.webp" width="800" height="505" loading="lazy" decoding="async" alt=""></span><b>Prism 決算分析</b><span class="pn-c">日米欧の決算を取り込んで図にする</span></a></li>
+        <li class="pn"><a href="#t-drill"><span class="pn-no" aria-hidden="true">伍</span><span class="pn-img"><img src="assets/img/shot_drill.webp" width="800" height="500" loading="lazy" decoding="async" alt=""></span><b>演習ドリル</b><span class="pn-c">問題を毎回作るWebテストの模試</span></a></li>
+      </ol>
+    </nav>
+
+    <article id="t-brawl" class="work">
+      <div class="body">
+        <h3>ブロスタ ピック提案ツール</h3>
+        <p class="role">個人開発 / 対戦データ分析</p>
+        <dl class="fit">
+          <div><dt>使う人</dt><dd>『ブロスタ』のガチバトルを始めたばかりの人</dd></div>
+          <div><dt>困っていたこと</dt><dd>序盤で脱落する原因はピックにあるのに、何を選ぶべきかは感覚で語られている</dd></div>
+          <div><dt>作ったもの</dt><dd>マップごとの勝率から、BANの候補と次に選ぶブロウラーを提案するツール</dd></div>
+        </dl>
+        <p>まず数字を集めることから始めました。</p>
+        <p>公式APIには「マップ別の全試合」を取る方法がなく、取得できるのは1プレイヤーの直近25戦だけです。そこで、ランキング上位のプレイヤーを出発点に、その対戦相手、さらにその相手…と対戦履歴をたどって集める仕組みにしました。1試合から両チーム6人のブロウラーと勝敗が取れ、同じ試合に出てきたプレイヤーがまた次の出発点になるので、重複を除きながら雪だるま式に増えていきます。ツールを開いたときに前回の続きから集める仕組みで、2026年6月から10月9日までに約71万試合を集めました。公開版の提案には、そのうち直近60日のガチバトル（約7.6万試合）だけを使っています。</p>
+        <div class="metrics">
+          <div><b>75,623</b><span>試合（直近60日のガチバトル）</span></div>
+          <div><b>34</b><span>集計したマップ</span></div>
+          <div><b>65,731</b><span>相性ペア</span></div>
+          <div><b>24,484</b><span>シナジーペア</span></div>
+        </div>
+        <p class="stack">TypeScript / Node.js / node:sqlite / ローカル版は開いたときに続きを取得（公開版は2026年10月9日時点の集計）</p>
+        <div class="links"><a class="lnk solid" href="apps/brawl/">ブラウザで実際に触る</a></div>
+      </div>
+      <div class="media">
+        <figure><img src="assets/img/shot_brawl.webp" width="800" height="500" loading="lazy" decoding="async" alt="BAN候補と次のピック推薦。各ブロウラーの勝率と出現率を並べて表示する"><figcaption>BAN候補と次のピック推薦</figcaption></figure>
+      </div>
+    </article>
+
+    <article id="t-dame" class="work flip">
+      <div class="media">
+        <figure><img src="assets/img/shot_dame.webp" width="800" height="500" loading="lazy" decoding="async" alt="ダメージ計算の結果。与ダメージの幅と確定数を即座に出す"><figcaption>ダメージ計算の結果と確定数</figcaption></figure>
+      </div>
+      <div class="body">
+        <h3>ポケモンチャンピオンズ ダメージ計算ツール</h3>
+        <p class="role">個人開発 / 対戦支援</p>
+        <dl class="fit">
+          <div><dt>使う人</dt><dd>『ポケモンチャンピオンズ』で対戦する人</dd></div>
+          <div><dt>困っていたこと</dt><dd>対戦中は数秒で判断したいのに、相手の持ち物や技がわからないまま計算することになる</dd></div>
+          <div><dt>作ったもの</dt><dd>ダメージと確定数をすぐ出す計算ツール。図鑑から、実際の対戦での技・持ち物の採用率も引ける</dd></div>
+        </dl>
+        <p>全1,025匹の種族値・技・特性・持ち物・タイプ相性を踏まえてダメージを計算し、確定数まで出します。対戦中に開いて数秒で答えが欲しいツールなので、立ち絵つきで目的のポケモンに迷わず辿り着けることを優先しました。</p>
+        <p class="stack">React / Vite</p>
+      </div>
+    </article>
+
+    <article id="t-pogo" class="work">
+      <div class="body">
+        <h3>Pokémon GO 個体値チェッカー / チームビルダー</h3>
+        <p class="role">個人開発 / 対戦支援</p>
+        <dl class="fit">
+          <div><dt>使う人</dt><dd>Pokémon GO のリーグ対戦をする人</dd></div>
+          <div><dt>困っていたこと</dt><dd>どの個体を強化すべきか、ゲーム内のCPとHPだけでは判断できない</dd></div>
+          <div><dt>作ったもの</dt><dd>個体値を逆算してリーグごとの順位を出し、編成の候補まで組めるツール</dd></div>
+        </dl>
+        <p>同じポケモンでも、Pokémon GO は数値体系がまったく別のゲームです。強さの指標はCPと強化レベル、個体値は0〜15の3値、タイプ相性は2倍ではなく約1.6倍刻み。だから既存のツールを流用せず、別プロジェクトとして設計し直しました。</p>
+        <ul class="pts">
+          <li>CP・HP・強化状況から個体値の候補を逆算し、リーグごとの順位を出す</li>
+          <li>リーグ別のランキング上位、技構成、タイプ相性、1対1の相性を加味した編成支援</li>
+        </ul>
+        <p class="stack">Web アプリ / PvPoke のリーグ別ランキングを取り込み</p>
+      </div>
+      <div class="media">
+        <figure><img src="assets/img/shot_pogo.webp" width="800" height="500" loading="lazy" decoding="async" alt="個体値ランク。0〜15の個体値からリーグ別の順位を算出する"><figcaption>個体値からリーグ別の順位を算出</figcaption></figure>
+      </div>
+    </article>
+
+    <article id="t-prism" class="work flip">
+      <div class="media">
+        <figure><img src="assets/img/shot_prism.webp" width="800" height="505" loading="lazy" decoding="async" alt="決算サマリー。主要指標と6軸スコア、財務三表の図示"><figcaption>決算サマリー（表示はサンプルデータ）</figcaption></figure>
+      </div>
+      <div class="body">
+        <h3>Prism — 決算分析ツール</h3>
+        <p class="role">個人開発 / 財務データ可視化</p>
+        <dl class="fit">
+          <div><dt>使う人</dt><dd>企業研究をする就活生（まず自分）</dd></div>
+          <div><dt>困っていたこと</dt><dd>決算書は会社や会計基準ごとに書き方が違い、横に並べて比べにくい</dd></div>
+          <div><dt>作ったもの</dt><dd>財務三表を図にし、60以上の指標と分析レポートを自動で出すツール</dd></div>
+        </dl>
+        <p>企業研究のために作りました。金融庁のEDINET（約5,100社、うち上場は約3,800社）、米国のSEC EDGAR（約8,000社）、欧州の企業が出しているXBRL（約4,100社）から、社名で検索してそのまま取り込めます。スキャンされた画像のPDFも文字認識で読み取れます。三表を図にし、ROEやPBRなど60以上の指標を計算したうえで、「なぜその数字になったのか」まで書いたレポートを出します。</p>
+        <p>いちばん怖いのは、取り込みの誤りに気づかないまま分析を進めてしまうことです。だから取り込んだ数字は貸借一致やキャッシュフローの整合で自動的に検算し、日本42社・米国14社・欧州10社の実在の決算を取り込み直す回帰テストを、直すたびに回しています。</p>
+        <figure class="demo demo-chart" data-demo="chart">
+          <figcaption><b>触れる実演</b>日立製作所の売上収益（5期）。点に触れると数字が出ます</figcaption>
+          <div class="dc-plot"></div>
+          <table class="dc-data">
+            <caption>株式会社日立製作所 売上収益（IFRS・百万円）</caption>
+            <thead><tr><th scope="col">決算期</th><th scope="col">売上収益</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">2022年3月期</th><td>10,264,602</td></tr>
+              <tr><th scope="row">2023年3月期</th><td>10,881,150</td></tr>
+              <tr><th scope="row">2024年3月期</th><td>9,728,716</td></tr>
+              <tr><th scope="row">2025年3月期</th><td>9,783,370</td></tr>
+              <tr><th scope="row">2026年3月期</th><td>10,586,781</td></tr>
+            </tbody>
+          </table>
+          <p class="src">出典：EDINET（<a href="https://disclosure2.edinet-fsa.go.jp/">https://disclosure2.edinet-fsa.go.jp/</a>）株式会社日立製作所 有価証券報告書（2026年3月期）「主要な経営指標等の推移」をもとに作者作成。<a href="https://www.digital.go.jp/resources/open_data/public_data_license_v1.0">公共データ利用規約 第1.0版（PDL1.0）</a></p>
+        </figure>
+        <div class="metrics">
+          <div><b>60+</b><span>算出指標</span></div>
+          <div><b>3</b><span>取り込める地域（日・米・欧）</span></div>
+          <div><b>66</b><span>回帰テストに使う実在企業</span></div>
+        </div>
+        <p class="stack">React / TypeScript / EDINET・SEC EDGAR・ESEF 連携 / PDF取込・OCR / 自動レポート生成</p>
+      </div>
+    </article>
+
+    <article id="t-drill" class="work">
+      <div class="body">
+        <h3>演習ドリル — Webテストの模試</h3>
+        <p class="role">個人開発 / 学習支援</p>
+        <dl class="fit">
+          <div><dt>使う人</dt><dd>Webテストを受ける就活生（まず自分）</dd></div>
+          <div><dt>困っていたこと</dt><dd>問題集は数が限られていて、繰り返すうちに答えを覚えてしまう</dd></div>
+          <div><dt>作ったもの</dt><dd>問題を毎回その場で作るので、何度受けても同じ問題に当たらない模試</dd></div>
+        </dl>
+        <p>SPI・玉手箱・TG-WEB・CUBICなど7種類の試験を、本番と同じ画面構成と制限時間で受けられます。</p>
+        <p>最初の版は、推測で決めた難度が本番よりずっと易しいものでした。そこで、試験ごとに公開されている実例や解説から形式と難度の基準を文書にまとめ、その基準に届かない問題は、すべて作り直すか削除しました。答えは総当たりで決め、生成とは別の解き方で自動的に解き直して照合しています。同じ仕組みで、日商簿記2級やビジネス会計検定2級などの資格試験の模試も作りました。</p>
+        <p>あわせて、マーケティングと事業企画の判断を数字で練習するケース問題を42本作りました。1本は4つの判断の連続で、選ぶとその結果の数字と現場での考え方が出ます。答えを見ずにもう一度解き直して、正解が1つに決まるかを確かめています。</p>
+        <div class="metrics">
+          <div><b>7</b><span>Webテストの形式</span></div>
+          <div><b>240+</b><span>非言語の問題の型</span></div>
+          <div><b>42</b><span>マーケのケース問題</span></div>
+          <div><b>3</b><span>資格試験の模試</span></div>
+        </div>
+        <div class="demo demo-q" data-demo="quiz">
+          <div role="group" aria-labelledby="q-lg">
+            <p class="q-lg" id="q-lg"><b>触れる実演</b>ケース問題の1問目（全4問の最初の判断）</p>
+            <p class="q-set">駅前のカフェの店長として、平日ランチのお客さんを1日18人から30人に増やしたい。席は20、ランチは900円、広告費は月5万円。知らせが届いた人のうち、来てくれるのは1〜2%とする。来てくれた人は、会社員なら週2回、主婦・シニアなら月4回ほど通うとする。</p>
+            <table class="q-tab">
+              <thead><tr><th scope="col">近くにいる人</th><th scope="col">人数</th><th scope="col">平日の昼</th><th scope="col">ランチに出せる額</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">オフィスの会社員</th><td data-l="人数">約3,000人</td><td data-l="平日の昼">昼休みに外で食べる人が多い</td><td data-l="出せる額">800〜1,000円</td></tr>
+                <tr><th scope="row">大学生</th><td data-l="人数">約5,000人</td><td data-l="平日の昼">授業の合間。近くに400円の学食</td><td data-l="出せる額">400〜600円</td></tr>
+                <tr><th scope="row">住宅地の主婦・シニア</th><td data-l="人数">約1,500世帯</td><td data-l="平日の昼">時間に余裕。徒歩15分</td><td data-l="出せる額">1,000〜1,500円（月に数回）</td></tr>
+              </tbody>
+            </table>
+            <p class="q-ask">まず狙うのはどのグループ？</p>
+            <div class="q-opts">
+              <button type="button" data-g="◎" data-r="3,000人の1%（少なめに見ても）が週2回来れば、3,000×1%×2÷5日＝1日12人。18＋12＝30人で、ちょうど目標に届きます。">オフィスの会社員</button>
+              <button type="button" data-g="△" data-r="人数はいちばん多いものの、出せる額が400〜600円。900円のランチは400円の学食に負けます。">大学生</button>
+              <button type="button" data-g="○" data-r="1,500世帯の2%（多めに見ても）が月4回来ても、1,500×2%×4÷20日＝1日6人。目標の12人には足りません。">住宅地の主婦・シニア</button>
+              <button type="button" data-g="×" data-r="月5万円が全員に薄く散って、一人ひとりに届く量が少なくなり、どの層にも響きません。">絞らずに全員に知らせる</button>
+            </div>
+            <p class="q-res" aria-live="polite"></p>
+            <details class="q-ans"><summary>答えを見る</summary><p>選ぶもの：オフィスの会社員／大学生／住宅地の主婦・シニア／絞らずに全員に知らせる</p><p>答え：オフィスの会社員。3,000人の1%（少なめに見ても）が週2回来れば、3,000×1%×2÷5日＝1日12人。18＋12＝30人で、ちょうど目標に届きます。</p></details>
+          </div>
+          <p class="src">問題・数字はすべて練習用の設定で、作者が作ったものです。</p>
+        </div>
+        <p class="stack">React / Vite / TypeScript / 図は毎回計算してSVGで描画</p>
+      </div>
+      <div class="media">
+        <figure><img src="assets/img/shot_drill.webp" width="800" height="500" loading="lazy" decoding="async" alt="TG-WEB（従来型）の模試画面。展開図の問題と5つの選択肢、左下に残り時間"><figcaption>TG-WEB（従来型）の模試画面</figcaption></figure>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="band ink" id="analysis">
+  <div class="in narrow">
+  <div class="an-txt">
+    <div class="sh">
+      <div class="rule"></div>
+      <h2>『イナズマイレブン 英雄たちのヴィクトリーロード』 — 必殺技はなぜ報酬として機能するのか</h2>
+    </div>
+    <p>この作品の必殺技は、演出である以上に、プレイヤーへの報酬として働いている、と捉えました。ただし報酬は、与えすぎれば価値が下がります。周回では圧倒している相手にも毎回必殺技を見せられ、あの衝撃が作業中の背景になっていく。これを演出の長さではなく、報酬の希少性の問題として整理しました。</p>
+    <p>そのうえで改善案を2つ提案しています。拮抗した試合では、シュートの瞬間に攻守が同時にコースを選ぶ読み合いを入れ、必殺技を「勝ち取る」ものにする案。戦力差がはっきりした試合では、初回からオート進行を使えるようにして、必殺技を乱発しない案です。</p>
+    <div class="links"><a class="lnk solid" href="docs/inazuma-report.pdf">レポートを読む（PDF・3ページ）</a></div>
+  </div>
+  </div>
+</section>
+
+<section class="band tint" id="approach">
+  <div class="in">
+    <div class="sh">
+      <div class="rule"></div>
+      <h2>仕事の進め方</h2>
+    </div>
+    <div class="grid4">
+      <div class="card"><div class="n">一</div><h3>課題を自分で見つける</h3><p>違和感を覚えた時点で、まず何が起きているのかを言葉にする。</p><p class="ev"><b>実例</b>『ブロスタ』で初心者が序盤に脱落する原因を、操作ではなくピックの段階にあると考えたところから作り始めた。</p></div>
+      <div class="card"><div class="n">二</div><h3>数字で裏を取る</h3><p>他人が確かめられる形に落とす。</p><p class="ev"><b>実例</b>ピック提案に使った試合数（75,623試合）と集めた期間を、ツールの説明に書いた。</p></div>
+      <div class="card"><div class="n">三</div><h3>形にする</h3><p>基準に届かなければ、調べ直して作り直す。</p><p class="ev"><b>実例</b>模試の最初の版は本番より易しかったので、公開されている実例から難度の基準を文書にし、届かない問題は作り直すか削除した。</p></div>
+      <div class="card"><div class="n">四</div><h3>外の評価で作り直す</h3><p>評価されない可能性のある場所に、自分から出ていく。</p><p class="ev"><b>実例</b>「なぜ面白いのかを自分で主張できていない」という趣旨の指摘を受け、面白さの核を1枚で言い切るページを置き、文字の多いページを図と短い言葉に置き換えた。</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="contact">
+  <div class="in contact">
+    <p class="vt-close" aria-hidden="true">一緒に、<br>面白いものを。</p>
+    <div class="c-main">
+      <h2>連絡先</h2>
+      <div class="mail-row"><p class="mail" id="mail">taiga_tsuchi@icloud.com</p><button id="copy" type="button">アドレスを<br>コピー</button></div><span id="copy-live" class="sr-only" aria-live="polite"></span>
+      <ul class="c-links">
+        <li><a href="docs/dokanball.pdf"><span class="tag">PDF</span><span class="nm">企画書『ふくらめ！ドカンボール』</span></a></li>
+        <li><a href="docs/real-or-ultra.pdf"><span class="tag">PDF</span><span class="nm">企画書『リアルか、超次元か』</span></a></li>
+        <li><a href="docs/inazuma-report.pdf"><span class="tag">PDF</span><span class="nm">分析レポート『イナズマイレブン』</span></a></li>
+        <li><a href="apps/brawl/"><span class="tag">Web</span><span class="nm">ブロスタ ピック提案ツール</span></a></li>
+      </ul>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="in">
+    <span>&copy; 2026 Taiga Tsuchihashi</span>
+    <span>All Rights Reserved</span>
+    <span class="sp">最終更新 2026年12月</span>
+  </div>
+  <div class="in">
+    <div class="rights">
+      <p>本サイトで紹介している『ブロスタ』のピック提案ツールは、個人が制作した非公式のファンコンテンツです。Supercell とは一切関係がなく、Supercell による承認・後援を受けたものではありません。ゲーム内の名称・画像等の権利はすべて Supercell Oy に帰属します。</p>
+      <p>This material is unofficial and is not endorsed by Supercell. For more information see Supercell&rsquo;s Fan Content Policy: <a href="https://www.supercell.com/fan-content-policy" target="_blank" rel="noopener noreferrer">www.supercell.com/fan-content-policy</a></p>
+      <p>ダメージ計算・Pokémon GO のツールは個人が制作した非公式のツールで、株式会社ポケモン・任天堂・クリーチャーズ・ゲームフリーク・Scopely とは関係がなく、承認を受けたものではありません。©Pokémon/Nintendo/Creatures/GAME FREAK　ポケットモンスター・ポケモン・Pokémonは任天堂・クリーチャーズ・ゲームフリークの商標です。Pokémon GO：©Scopely Explore</p>
+      <p>最初の画面の「遊」の字は、衡山毛筆フォント草書（青柳衡山）を使っています。</p>
+      <p>その他、本サイトに掲載している各社の作品名・サービス名は、各権利者の商標または登録商標です。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js?v=658fbf93" defer></script>
+</body>
+</html>

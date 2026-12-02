@@ -1,0 +1,1829 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="パチスロ期待値">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font-size:14px}[hidden]{display:none!important}img{max-width:100%}</style>
+</head>
+<body>
+<title>パチ・スロ期待値</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Shippori+Mincho+B1:wght@800&family=Barlow+Condensed:wght@500;600;700&display=swap">
+<style>
+/* ホールの台の上のデータカウンターのように：結果はLEDの数字のように大きく、入力は「1 機種 → 2 測る → 3 店の条件」の順。
+   タブは親指で押せる下の帯。文字は読みやすさ優先のUDゴシック、数字は細身で桁がそろう書体 */
+:root {
+  --bg: #ffffff; --panel: #ffffff; --panel-2: #f5f7fa; --line: #d3d9e1; --ink: #141a21; --muted: #5a6573;
+  --led: #a85000; --led-soft: #fff1e3; --good: #12804b; --good-soft: #e2f4ea; --bad: #c5352a; --bad-soft: #fbe7e4; --warn: #8a6200; --warn-soft: #fbf1d6;
+  --counter: #ffffff; --counter-ink: #141a21; --counter-muted: #5a6573; /* 本人の希望でテーマはホワイト（結果の枠も白） */
+  --f-body: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+  --f-num: "Barlow Condensed", "BIZ UDPGothic", "Hiragino Sans", sans-serif;
+  /* 計算の画面が使う名前（グラフ・演出の色） */
+  --brass: var(--led); --steel: var(--ink); --surface: var(--panel); --good-bg: var(--good-soft); --bad-bg: var(--bad-soft);
+  --tabbar: 64px;
+}
+:root { color-scheme: light; }
+
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 10px calc(var(--tabbar) + 28px + env(safe-area-inset-bottom, 0px)); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.wrap { max-width: 560px; margin: 0 auto; display: grid; gap: 12px; }
+.tabpage > .wrap { gap: 12px; }
+
+/* 上：名前だけ。仕事は下のタブ */
+.appbar { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-block: 4px 2px; }
+.appbar h1 { margin: 0; font-size: 1.05rem; font-weight: 700; letter-spacing: .04em; }
+.appbar p { margin: 0; font-size: .78rem; color: var(--muted); text-align: right; }
+
+/* 下のタブ（親指で押す） */
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(5, 1fr);
+  background: var(--panel); border-top: 1px solid var(--line);
+  padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); }
+.tabs button { font: inherit; font-size: .8rem; font-weight: 700; min-height: 52px; padding: 4px 2px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; gap: 0; line-height: 1.25; }
+.tabs button b { display: block; font-size: .95rem; }
+.tabs button small { font-size: .68rem; font-weight: 400; }
+.tabs button[aria-selected="true"] { background: var(--led-soft); color: var(--led); }
+
+/* 結果：データカウンター */
+.result { background: var(--counter); color: var(--counter-ink); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px 12px; display: grid; gap: 10px; }
+.result .eyebrow { font-size: .72rem; letter-spacing: .14em; color: var(--counter-muted); }
+.verdict { display: block; font-weight: 700; font-size: 1rem; line-height: 1.45; padding: 8px 12px 8px 30px; border-radius: 10px; position: relative; }
+.verdict::before { content: ""; position: absolute; left: 12px; top: 1.05em; width: 9px; height: 9px; border-radius: 50%; background: currentColor; transform: translateY(-50%); }
+.verdict:empty { display: none; }
+.verdict.good { background: var(--good-soft); color: var(--good); }
+.verdict.bad { background: var(--bad-soft); color: var(--bad); }
+.verdict.warn { background: var(--warn-soft); color: var(--warn); }
+.big { font-family: var(--f-num); font-weight: 700; font-size: 3rem; line-height: 1; letter-spacing: .01em; font-variant-numeric: tabular-nums; color: var(--counter-ink); }
+.big.good { color: var(--good); } .big.bad { color: var(--bad); }
+.big small { display: block; font-family: var(--f-body); font-size: .8rem; color: var(--counter-muted); font-weight: 400; letter-spacing: 0; margin-top: 6px; line-height: 1.5; }
+.big:not(.good):not(.bad) { font-family: var(--f-body); font-size: 1rem; font-weight: 700; line-height: 1.6; }
+.gauge { display: grid; gap: 6px; }
+.gauge:empty { display: none; }
+.gauge .row { display: flex; justify-content: space-between; font-size: .78rem; color: var(--counter-muted); }
+.gauge .row b { font-family: var(--f-num); font-size: 1.25rem; font-weight: 600; color: var(--counter-ink); font-variant-numeric: tabular-nums; }
+.gauge .track { position: relative; height: 10px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--line); }
+.gauge .fill { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: var(--led); }
+.gauge .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--counter-ink); }
+.result .warnline { color: var(--bad); }
+.result .why { margin: 0; font-size: .8rem; color: var(--counter-muted); }
+.result .why:empty { display: none; }
+.more { border-top: 1px solid var(--line); padding-top: 8px; }
+.more > summary { cursor: pointer; font-size: .85rem; font-weight: 700; color: var(--counter-muted); list-style: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::after { content: "＋"; float: right; }
+.more[open] > summary::after { content: "－"; }
+.kv { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 6px 12px; margin: 10px 0 2px; font-size: .88rem; font-variant-numeric: tabular-nums; }
+.kv dt { color: var(--counter-muted); } .kv dd { margin: 0; font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.result .jbtn { justify-self: start; font: inherit; font-size: .85rem; font-weight: 700; min-height: 40px; padding: 6px 14px; border-radius: 10px;
+  border: 1px solid var(--line); background: transparent; color: var(--counter-ink); cursor: pointer; }
+.result #k-bars .bar { color: var(--counter-ink); }
+.result #k-bars .track { background: var(--panel-2); }
+.result #k-bars .note { color: var(--counter-muted); }
+
+/* 入力の段（1 → 2 → 3） */
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: grid; gap: 12px; }
+.step > h2, .step > summary { margin: 0; font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+.step .no { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--panel);
+  font-family: var(--f-num); font-size: .95rem; font-weight: 700; }
+.step .sub { margin-left: auto; font-size: .78rem; font-weight: 400; color: var(--muted); text-align: right; }
+details.step > summary { cursor: pointer; list-style: none; }
+details.step > summary::-webkit-details-marker { display: none; }
+details.step > summary::after { content: "＋"; color: var(--muted); font-weight: 400; }
+details.step[open] > summary::after { content: "－"; }
+details.step:not([open]) { gap: 0; }
+.step h3 { margin: 4px 0 0; font-size: .85rem; color: var(--muted); font-weight: 700; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grid .wide { grid-column: 1 / -1; }
+label { display: grid; gap: 4px; font-size: .82rem; color: var(--muted); min-width: 0; line-height: 1.4; }
+label em { font-style: normal; font-size: .75rem; }
+input, select { min-height: 48px; font: inherit; font-size: 1.1rem; font-weight: 700; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 12px; width: 100%; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+input[type="number"] { font-family: var(--f-num); font-size: 1.35rem; letter-spacing: .02em; }
+input::placeholder { color: var(--muted); opacity: .45; font-weight: 500; }
+select { font-size: 1rem; }
+input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--led); outline-offset: 2px; }
+.unit { display: flex; align-items: center; gap: 8px; } .unit span { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.need input { border-color: var(--led); background: var(--led-soft); }
+
+/* 台のカウンターを写す欄は大きく */
+.meter { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.meter label input { font-size: 1.8rem; min-height: 60px; text-align: right; }
+.steps, .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.steps button, .acts button { font: inherit; font-size: .9rem; font-weight: 700; min-height: 48px; padding: 6px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; flex: 1 1 auto; }
+.steps button.main, .acts button.main { background: var(--led); border-color: var(--led); color: #fff; flex: 3 1 100%; font-size: 1rem; min-height: 56px; }
+.steps button:active, .acts button:active, .tabs button:active { transform: translateY(1px); }
+.measure { margin: 0; font-size: .88rem; font-weight: 700; color: var(--ink); background: var(--panel-2); border-radius: 10px; padding: 10px 12px; }
+.note { font-size: .8rem; color: var(--muted); margin: 0; line-height: 1.6; }
+.note b { color: var(--ink); }
+.warnline { margin: 0; font-size: .85rem; font-weight: 700; color: var(--bad); }
+.warnline:empty { display: none; }
+.memo > summary { cursor: pointer; font-size: .8rem; color: var(--muted); }
+.memo p { font-size: .78rem; color: var(--muted); margin: 6px 0 0; overflow-wrap: anywhere; }
+.machine-key { font-size: .85rem; margin: 0; line-height: 1.6; }
+.machine-key b { font-family: var(--f-num); font-size: 1.05rem; }
+.howto { margin: 0; padding-left: 1.3em; font-size: .85rem; color: var(--muted); display: grid; gap: 2px; }
+.chk { display: flex; align-items: center; gap: 10px; font-size: .9rem; color: var(--ink); background: var(--panel-2); border-radius: 10px; padding: 8px 12px; }
+.chk input { width: 24px; min-height: 24px; accent-color: var(--led); }
+.sign { display: grid; grid-template-columns: 6em 1fr; gap: 8px; }
+
+/* 表・グラフ */
+.tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .9rem; }
+.tbl td, .tbl th { padding: 6px; border-bottom: 1px solid var(--line); text-align: right; }
+.tbl th { color: var(--muted); font-weight: 400; font-size: .8rem; }
+.tbl th:first-child, .tbl td:first-child { text-align: left; }
+#k-table { table-layout: fixed; }
+#k-table th, #k-table td { padding: 3px 2px; font-size: .78rem; text-align: center; }
+#k-table th:first-child, #k-table td:first-child { width: 2em; }
+#k-table input { min-height: 42px; padding: 4px 2px; font-size: 1rem; text-align: center; min-width: 0; }
+.bar { display: grid; grid-template-columns: 3.6em 1fr 3.6em; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; font-size: .88rem; }
+.bar i { display: block; height: 12px; border-radius: 6px; background: var(--muted); }
+.bar.top i { background: var(--led); }
+.bar .track { background: var(--panel-2); border-radius: 6px; }
+svg text { fill: var(--muted); font-size: 11px; }
+.chart-note { font-size: .78rem; color: var(--muted); margin: 4px 0 0; }
+
+/* 演出 */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { font: inherit; font-size: .85rem; font-weight: 700; min-height: 40px; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); cursor: pointer; }
+.chips button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.ens { display: grid; gap: 2px; }
+.ens h3 { font-size: .8rem; color: var(--muted); margin: 12px 0 2px; letter-spacing: .08em; }
+.ens details { border-bottom: 1px solid var(--line); }
+.ens summary { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) 4.6em; gap: 4px 10px; align-items: center; padding: 9px 0; color: var(--ink); font-weight: 700; font-size: .95rem; cursor: pointer; }
+.ens summary::-webkit-details-marker { display: none; }
+.ens .meter { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; display: block; }
+.ens .meter i { display: block; height: 100%; border-radius: 4px; }
+.ens .val { text-align: right; font-family: var(--f-num); font-weight: 700; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.ens .body { padding: 0 0 10px; font-size: .86rem; color: var(--muted); display: grid; gap: 4px; }
+.tier { display: inline-block; font-size: .7rem; font-weight: 700; padding: 0 6px; border-radius: 999px; margin-left: 6px; vertical-align: 1px; }
+.lv0 { --c: var(--muted); } .lv1 { --c: #3d7fd6; } .lv2 { --c: var(--led); } .lv3 { --c: var(--bad); } .lv4 { --c: var(--bad); }
+.ens .lv0 i, .ens .lv1 i, .ens .lv2 i, .ens .lv3 i { background: var(--c); }
+.ens .lv4 i { background: linear-gradient(90deg, #e2483d, #e8a33a, #d9cf3b, #3fb56b, #3d8be2, #8a5bd6); }
+.tier { color: var(--c); border: 1px solid var(--c); }
+.guide { display: grid; gap: 4px; font-size: .9rem; }
+.guide details { border-bottom: 1px solid var(--line); padding-block: 8px; }
+.guide summary { cursor: pointer; font-weight: 700; }
+.guide p { margin: 6px 0 0; color: var(--muted); font-size: .86rem; }
+.holds { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: .8rem; color: var(--muted); }
+.holds b { display: inline-block; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); vertical-align: middle; }
+
+/* 保存 */
+.presets { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.presets .row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; grid-column: 1 / -1; }
+.btn { font: inherit; font-weight: 700; min-height: 48px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--ink); background: var(--ink); color: var(--panel); cursor: pointer; white-space: nowrap; }
+.btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+.jbtn { justify-self: start; }
+.tabs { grid-template-columns: repeat(6, 1fr); }
+/* 台選び：候補の並び（カウンターの中） */
+.rank { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rank:empty { display: none; }
+.cand { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; }
+.cand.first { border-color: var(--good); background: var(--good-soft); }
+.cand .c-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cand .c-rank { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--counter-ink); color: var(--counter); font-family: var(--f-num); font-weight: 700; }
+.cand .c-name { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.cand .c-kind { margin-left: auto; flex: none; font-size: .72rem; color: var(--counter-muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
+.cand .c-ev { font-family: var(--f-num); font-size: 2rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.cand .c-ev small { font-family: var(--f-body); font-size: .75rem; font-weight: 400; color: var(--counter-muted); margin-left: 8px; }
+.cand.good .c-ev { color: var(--good); } .cand.bad .c-ev { color: var(--bad); } .cand.warn .c-ev { color: var(--warn); }
+.cand.na .c-ev { font-family: var(--f-body); font-size: .9rem; color: var(--counter-muted); }
+.cand .c-why { font-size: .82rem; color: var(--counter-ink); }
+.cand .c-detail { font-size: .78rem; color: var(--counter-muted); }
+.cand .c-acts { display: flex; gap: 8px; margin-top: 4px; }
+.cand .c-acts button { font: inherit; font-size: .82rem; font-weight: 700; min-height: 40px; padding: 4px 12px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--counter-ink); cursor: pointer; }
+.cand .c-acts button.go { background: #ffa24a; border-color: #ffa24a; color: #111; }
+.empty-rank { margin: 0; font-size: .9rem; color: var(--counter-muted); }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.seg button { font: inherit; font-weight: 700; min-height: 56px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; display: grid; place-items: center; line-height: 1.3; padding: 6px 4px; }
+.seg button small { font-weight: 400; font-size: .72rem; color: var(--muted); }
+.seg button[aria-checked="true"] { background: var(--led); border-color: var(--led); color: #fff; }
+.seg button[aria-checked="true"] small { color: #fff; }
+@media (prefers-reduced-motion: no-preference) { .bar i, .gauge .fill { transition: width .25s; } }
+@media (max-width: 360px) { .grid { grid-template-columns: 1fr; } .big { font-size: 2.6rem; } }
+/* 和の設え（2026-11-04、本人「墨とか畳とか the 和が好き」）：和紙の地に墨の数字。題字の下に朱の二本線、結果の札は上に朱の帯。 */
+body { background-color: #fff;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='f'><feTurbulence type='fractalNoise' baseFrequency='.012 .1' numOctaves='3' seed='5'/><feColorMatrix values='0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .46  0 0 0 .9 0'/><feComponentTransfer><feFuncA type='table' tableValues='0 0 .05 .1'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23f)'/></svg>"); }
+.appbar { border-bottom: 3px double #b8322a; padding-bottom: 6px; }
+.appbar h1 { font-family: "Shippori Mincho B1", "Yu Mincho", "Hiragino Mincho ProN", serif; font-weight: 800; letter-spacing: .12em; }
+.result { border-top: 4px solid #b8322a; }
+/* 動き（2026-11-04）：データカウンター。結果の数字が変わると、下から繰り上がって入れかわる。
+   判定の丸はランプのように一度だけ灯る。タブを切り替えた中身はすっと出る。押したボタンは少し沈む。 */
+@media (prefers-reduced-motion: no-preference) {
+  .big.tick { animation: ctrRoll .26s cubic-bezier(.22,.8,.3,1); }
+  @keyframes ctrRoll { from { opacity: .2; transform: translateY(.35em); clip-path: inset(0 0 35% 0); } to { opacity: 1; transform: none; clip-path: inset(0); } }
+  .verdict.tick::before { animation: lamp .7s ease-out; }
+  @keyframes lamp { 0% { box-shadow: 0 0 0 0 currentColor; } 100% { box-shadow: 0 0 0 9px transparent; } }
+  .tabpage:not([hidden]) { animation: pageIn .28s cubic-bezier(.22,.8,.3,1); }
+  @keyframes pageIn { from { opacity: 0; transform: translateY(8px); } }
+  .btn, .steps button, .acts button, .tabs button, .chk { transition: transform .12s ease-out, background .15s, color .15s; }
+  .btn:active, .steps button:active, .acts button:active, .tabs button:active { transform: scale(.97); }
+  .tabs button[aria-selected="true"] b { animation: tabPop .25s cubic-bezier(.3,1.6,.5,1); }
+  @keyframes tabPop { from { transform: scale(.85); } }
+}
+</style>
+
+<div class="wrap">
+  <header class="appbar"><h1>パチ・スロ期待値</h1><p>打つか・やめるかを数字で</p></header>
+  <nav class="tabs" role="tablist" aria-label="計算の種類">
+    <button role="tab" id="t-pick" aria-selected="false" data-tab="pick"><b>台選び</b><small>座る前</small></button>
+    <button role="tab" id="t-pachi" aria-selected="true" data-tab="pachi"><b>パチ</b><small>回転率</small></button>
+    <button role="tab" id="t-slot" aria-selected="false" data-tab="slot"><b>天井</b><small>スロ</small></button>
+    <button role="tab" id="t-set" aria-selected="false" data-tab="set"><b>設定</b><small>スロ</small></button>
+    <button role="tab" id="t-ens" aria-selected="false" data-tab="ens"><b>演出</b><small>信頼度</small></button>
+    <button role="tab" id="t-log" aria-selected="false" data-tab="log"><b>収支</b><small>記録</small></button>
+  </nav>
+
+  <!-- 台選び（お金を使う前に比べる） -->
+  <section id="pick" class="tabpage" hidden>
+    <div class="wrap">
+      <div class="result" aria-live="polite">
+        <span class="eyebrow">座る前に比べる（お金を使う前）・時給の高い順</span>
+        <ol class="rank" id="c-list"></ol>
+        <p class="empty-rank" id="c-empty">空いている台の上のデータカウンターを見て、下で1台ずつ入れる。見込みがいちばん高い台が上に来ます。</p>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">1</span>何で比べる？</h2>
+        <div class="seg" id="c-kind" role="radiogroup" aria-label="比べ方">
+          <button type="button" role="radio" aria-checked="true" data-k="ceil">天井<small>スロ・ゲーム数</small></button>
+          <button type="button" role="radio" aria-checked="false" data-k="set">設定<small>スロ・ジャグラーなど</small></button>
+          <button type="button" role="radio" aria-checked="false" data-k="yu">遊タイム<small>パチンコ</small></button>
+        </div>
+        <p class="note" id="c-kind-note"></p>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">2</span>台を入れる</h2>
+        <div class="grid">
+          <label class="wide">機種<select id="c-m"></select></label>
+          <label>台番号<em>（なくてもよい）</em><input id="c-no" type="text" inputmode="numeric" placeholder="例 125"></label>
+          <label class="cf" data-k="ceil">いまのゲーム数<span class="unit"><input id="c-g" type="number" inputmode="numeric" step="1" placeholder="例 520"><span>G</span></span></label>
+          <label class="cf need" data-k="ceil">当たり1回で増える枚数<span class="unit"><input id="c-w0" type="number" inputmode="numeric" step="1" placeholder="例 600"><span>枚</span></span></label>
+          <label class="cf need" data-k="ceil">前兆<span class="unit"><input id="c-zen" type="number" inputmode="numeric" step="1" placeholder="例 15"><span>G</span></span></label>
+          <label class="cf chk wide" data-k="ceil" id="c-reset-box"><input id="c-reset" type="checkbox">朝一で設定変更されている（天井が短い）</label>
+          <label class="cf wide" data-k="set">今日の通常時のゲーム数<span class="unit"><input id="c-n" type="number" inputmode="numeric" step="1" placeholder="例 3500"><span>G</span></span></label>
+          <label class="cf" data-k="set" data-bonus="1">BIGの回数<input id="c-bb" type="number" inputmode="numeric" step="1" placeholder="例 14"></label>
+          <label class="cf" data-k="set" data-bonus="1">REGの回数<input id="c-rb" type="number" inputmode="numeric" step="1" placeholder="例 12"></label>
+          <label class="cf wide" data-k="set" data-at="1">初当たりの回数<input id="c-k1" type="number" inputmode="numeric" step="1" placeholder="例 9"></label>
+          <label class="cf" data-k="yu">大当たり後の回転数<em>（時短は除く）</em><input id="c-s" type="number" inputmode="numeric" step="1" placeholder="例 180"></label>
+          <label class="cf" data-k="yu">回転率<em>（分かれば）</em><span class="unit"><input id="c-r" type="number" inputmode="decimal" step="any" placeholder="空欄でよい"><span>回転</span></span></label>
+        </div>
+        <div class="acts"><button type="button" class="main" id="c-add">この台を比べる</button></div>
+        <p class="note" id="c-msg"></p>
+      </div>
+
+      <details class="step">
+        <summary>計算の条件<span class="sub">各タブの「店の条件」を使う</span></summary>
+        <p class="note">座る前なので、どれも現金で打ち始める前提です。貸しメダル・交換率は各タブの「店の条件」、設定の「あと打つ時間」と店の配分は設定のタブの値を使います。並びは1時間あたりの見込み（天井は当たるまでの短い時間、設定は何時間も打つので、時間をそろえて比べる）。遊タイムは回転率が分からないうちは厳しめの資料のボーダーちょうどとして、遊タイムに近いぶんの価値だけを出します。</p>
+        <div class="acts"><button type="button" id="c-clear">候補を全部消す</button></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- パチンコ -->
+  <section id="pachi" class="tabpage">
+    <div class="wrap">
+      <div class="result" aria-live="polite">
+        <span class="eyebrow">この台の判定</span>
+        <span class="verdict" id="p-verdict"></span>
+        <div class="big" id="p-big"></div>
+        <div class="gauge" id="p-gauge"></div>
+        <p class="warnline" id="p-warn"></p>
+        <p class="why" id="p-why"></p>
+        <details class="more"><summary>くわしい数字</summary>
+          <dl class="kv">
+            <dt>1時間あたり</dt><dd id="p-hour"></dd>
+            <dt>1回転あたり</dt><dd id="p-spin"></dd>
+            <dt>ボーダー（元が取れる回転数）</dt><dd id="p-border"></dd>
+            <dt>ボーダーを超えている確率</dt><dd id="p-sure">—</dd>
+            <dt>打つ間に1回は当たる確率</dt><dd id="p-hit"></dd>
+            <dt>初当たりまでの平均投資</dt><dd id="p-invest"></dd>
+            <dt>初当たりまでの投資（半分／9割／95%の人）</dt><dd id="p-q"></dd>
+            <dt>軍資金が初当たり前に尽きる確率</dt><dd id="p-bust">—</dd>
+          </dl>
+        </details>
+        <button type="button" class="jbtn" data-journal="pachi">この台を収支に記録</button>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">1</span>機種を選ぶ</h2>
+        <select id="pm" aria-label="機種"></select>
+        <div id="pm-note"></div>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">2</span>回転率を測る<span class="sub">台の上のカウンターの<br>「総回転数」を見る</span></h2>
+        <div class="meter">
+          <label>打ち始めの総回転数<input id="rs0" type="number" inputmode="numeric" step="1" value="" placeholder="例 1200"></label>
+          <label>いまの総回転数<input id="rs1" type="number" inputmode="numeric" step="1" value="" placeholder="例 1295"></label>
+        </div>
+        <div class="steps"><button type="button" id="rseg" class="main">1,000円使い切った</button></div>
+        <p class="measure" id="rmsg">座ったら「打ち始めの総回転数」を入れる。1,000円を打ち切るたびに「いまの総回転数」を入れて、オレンジのボタンを押す。3回押すと判定が出ます。</p>
+        <div class="steps" data-for="ry"><button type="button" id="rundo">1つ戻す</button><button type="button" data-d="-1000">−1,000円</button><button type="button" data-reset="1">測り直す</button></div>
+        <label>ここまでに使った金額<span class="unit"><input id="ry" type="number" inputmode="numeric" step="1000" value="0"><span>円</span></span></label>
+        <p class="note"><b>大当たりしたら「測り直す」。</b>出た玉で打つ分と、時短中の回転は回転率に入れない。</p>
+        <label>1,000円あたりの回転数<em>（測ると自動で入る。知っていれば直接入れてもよい）</em><span class="unit"><input id="R" type="number" inputmode="decimal" step="any" value=""><span>回転</span></span></label>
+      </div>
+
+      <details class="step" id="p-shop">
+        <summary><span class="no">3</span>店の条件<span class="sub" id="p-shop-sum"></span></summary>
+        <div class="grid">
+          <label>1,000円で借りられる玉<span class="unit"><input id="pb" type="number" inputmode="numeric" step="1" value="250"><span>玉</span></span></label>
+          <div class="steps" data-set="pb"><button type="button" data-v="250">4円</button><button type="button" data-v="1000">1円</button></div>
+          <label>交換率（100円で何玉）<span class="unit"><input id="xch" type="number" inputmode="decimal" step="any" value="28"><span>玉</span></span></label>
+          <label>出た玉で打つ割合<span class="unit"><input id="hold" type="number" inputmode="decimal" step="any" value="0"><span>%</span></span></label>
+          <label>打つ時間<span class="unit"><input id="hours" type="number" inputmode="decimal" step="any" value="5"><span>時間</span></span></label>
+          <label>1時間に回る数<em>（大当たり中も含めた平均）</em><span class="unit"><input id="sph" type="number" inputmode="decimal" step="any" value="200"><span>回転</span></span></label>
+          <label class="wide">軍資金（今日使ってよい上限）<span class="unit"><input id="bank" type="number" inputmode="numeric" step="1000" value="" placeholder="30000"><span>円</span></span></label>
+        </div>
+        <p class="note">交換率は店の掲示（例：28玉＝1玉3.57円）。等価は25玉。</p>
+      </details>
+
+      <details class="step">
+        <summary><span class="no">4</span>台の数字<span class="sub">機種を選ぶと入る</span></summary>
+        <div class="grid">
+          <label>大当たり確率（1/〇）<input id="P" type="number" inputmode="decimal" step="any" value="319.6"></label>
+          <label>初当たり1回の平均出玉<em>（連チャンこみ）</em><span class="unit"><input id="Y" type="number" inputmode="decimal" step="any" value="4400"><span>玉</span></span></label>
+        </div>
+        <p class="note">手で入れるときはスペック表の数字を。最初に入っているのは例です。</p>
+      </details>
+
+      <details class="step" id="yu">
+        <summary>遊タイムのある台<span class="sub">大当たり後の回転数で狙う</span></summary>
+        <div class="grid">
+          <label>遊タイムが始まる回転数<input id="yT" type="number" inputmode="numeric" step="1" value="" placeholder="950"></label>
+          <label>いまの回転数<em>（大当たり後・時短を除く）</em><input id="ys" type="number" inputmode="numeric" step="1" value="" placeholder="600"></label>
+          <label>遊タイムの時短の回数<input id="yJ" type="number" inputmode="numeric" step="1" value="" placeholder="1200"></label>
+          <label>遊タイム中の当たりの平均出玉<span class="unit"><input id="yY2" type="number" inputmode="numeric" step="1" value="" placeholder="上と同じ"><span>玉</span></span></label>
+        </div>
+        <p class="measure" id="ymsg">遊タイムの数字を入れると、当たるまで打ったときの期待値が出ます。</p>
+        <p class="note">機種を選ぶと、資料で確かめた機種は始まる回転数と時短の回数が入ります。当たったらやめる前提。</p>
+      </details>
+
+      <details class="step">
+        <summary>参考：交換率ごとのボーダー・ハマる確率</summary>
+        <table class="tbl" id="p-btable"></table>
+        <h3>ハマる確率</h3>
+        <div id="p-hamari"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- パチスロ天井 -->
+  <section id="slot" class="tabpage" hidden>
+    <div class="wrap">
+      <div class="result" aria-live="polite">
+        <span class="eyebrow">天井まで打ったときの判定</span>
+        <span class="verdict" id="s-verdict"></span>
+        <div class="big" id="s-big"></div>
+        <div class="gauge" id="s-gauge"></div>
+        <p class="warnline" id="s-warn"></p>
+        <p class="why" id="s-why"></p>
+        <details class="more"><summary>くわしい数字</summary>
+          <dl class="kv">
+            <dt>期待値（枚）</dt><dd id="s-coins"></dd>
+            <dt>天井まで行く確率</dt><dd id="s-reach"></dd>
+            <dt>当たるまでの平均</dt><dd id="s-games"></dd>
+            <dt>天井までの最大投資</dt><dd id="s-max"></dd>
+            <dt>プラスになるゲーム数</dt><dd id="s-start"></dd>
+            <dt>当たるまでの投資（半分／9割の人）</dt><dd id="s-q"></dd>
+            <dt>軍資金で当たりまで届かない確率</dt><dd id="s-short">—</dd>
+            <dt>獲得枚数のブレを見た期待値</dt><dd id="s-range">—</dd>
+          </dl>
+        </details>
+        <button type="button" class="jbtn" data-journal="slot">この台を収支に記録</button>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">1</span>機種を選ぶ</h2>
+        <select id="sm" aria-label="機種"></select>
+        <div id="sm-note"></div>
+        <label class="chk" id="sreset-box" hidden><input id="sreset" type="checkbox">朝一で設定変更されている（天井が短くなる）</label>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">2</span>いまのゲーム数<span class="sub">台の上のカウンター</span></h2>
+        <div class="meter" style="grid-template-columns:1fr">
+          <label>いまのゲーム数<span class="unit"><input id="g" type="number" inputmode="numeric" step="1" value="450"><span>G</span></span></label>
+        </div>
+        <div class="steps" data-for="g"><button type="button" data-d="-10">−10</button><button type="button" data-d="10">＋10</button><button type="button" data-d="50">＋50</button><button type="button" data-d="100">＋100</button></div>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">3</span>当たりの枚数と前兆<span class="sub">資料にないので<br>自分で入れる</span></h2>
+        <div class="grid">
+          <label class="need">当たり1回で増える枚数<span class="unit"><input id="W0" type="number" inputmode="decimal" step="any" value="" placeholder="400"><span>枚</span></span></label>
+          <label>天井で当たったとき<span class="unit"><input id="W1" type="number" inputmode="decimal" step="any" value="" placeholder="上と同じ"><span>枚</span></span></label>
+          <label class="need">当選から当たりまでの前兆<span class="unit"><input id="zen" type="number" inputmode="numeric" step="1" value="0"><span>G</span></span></label>
+        </div>
+        <p class="note">枚数は当たり中に増えた分（下の「獲得枚数を記録」で自分の平均が出せる）。前兆は当選してから当たりが始まるまでのゲーム数で、0のままだと期待値が高く出ます。</p>
+      </div>
+
+      <details class="step" id="s-shop">
+        <summary><span class="no">4</span>店の条件<span class="sub" id="s-shop-sum"></span></summary>
+        <div class="grid">
+          <label>1,000円で借りられるメダル<span class="unit"><input id="slend" type="number" inputmode="numeric" step="1" value="50"><span>枚</span></span></label>
+          <div class="steps" data-set="slend"><button type="button" data-v="50">50枚</button><button type="button" data-v="46">46枚</button></div>
+          <label>交換率（100円で何枚）<span class="unit"><input id="sxch" type="number" inputmode="decimal" step="any" value="5.6"><span>枚</span></span></label>
+          <label>持ちメダルで打つ割合<span class="unit"><input id="shold" type="number" inputmode="decimal" step="any" value="0"><span>%</span></span></label>
+          <label class="wide">軍資金（今日使ってよい上限）<span class="unit"><input id="sbank" type="number" inputmode="numeric" step="1000" value="" placeholder="20000"><span>円</span></span></label>
+        </div>
+        <p class="note">46枚貸しの店は1枚21.7円になり、期待値がはっきり下がります。</p>
+      </details>
+
+      <details class="step">
+        <summary><span class="no">5</span>台の数字<span class="sub">機種を選ぶと入る</span></summary>
+        <div class="grid">
+          <label>天井<span class="unit"><input id="G" type="number" inputmode="numeric" step="1" value="800"><span>G</span></span></label>
+          <label>コイン持ち（50枚で）<span class="unit"><input id="c" type="number" inputmode="decimal" step="any" value="32"><span>G</span></span></label>
+          <label class="wide">当たり確率（1/〇）<em>（天井がリセットされる当たり）</em><input id="p" type="number" inputmode="decimal" step="any" value="300"></label>
+        </div>
+      </details>
+
+      <details class="step">
+        <summary>獲得枚数を記録<span class="sub">自分の平均を出す</span></summary>
+        <p class="note" id="lw-target"></p>
+        <div class="grid">
+          <label>当たり1回で増えた枚数<span class="unit"><input id="lw" type="number" inputmode="numeric" step="1" value="" placeholder="520"><span>枚</span></span></label>
+          <label class="chk"><input id="lceil" type="checkbox">天井で当たった</label>
+        </div>
+        <div class="acts"><button type="button" class="main" id="lw-add">記録する</button><button type="button" id="lw-use">平均を上に入れる</button><button type="button" id="lw-undo">最後の1件を消す</button></div>
+        <p class="measure" id="lw-stats"></p>
+        <p class="note">当たるたびに入れると機種ごとの平均が出ます。10件までは平均がまだぶれます。記録はこのスマホの中だけ。</p>
+      </details>
+
+      <details class="step">
+        <summary>参考：ゲーム数ごとの期待値</summary>
+        <div id="s-chart"></div>
+        <h3>この先で当たる確率</h3>
+        <div id="s-within"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- 設定推測 -->
+  <section id="set" class="tabpage" hidden>
+    <div class="wrap">
+      <div class="result" aria-live="polite">
+        <span class="eyebrow">設定の見込みと、続けたときの1時間</span>
+        <span class="verdict" id="k-verdict"></span>
+        <div class="big" id="k-ev">—</div>
+        <dl class="kv" style="margin:0">
+          <dt>設定4以上の確率</dt><dd id="k-high"></dd>
+        </dl>
+        <div id="k-bars" style="display:grid;gap:6px"></div>
+        <p class="warnline" id="k-warn"></p>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">1</span>機種を選ぶ</h2>
+        <select id="km" aria-label="機種"></select>
+        <div id="km-note"></div>
+      </div>
+
+      <div class="step">
+        <h2><span class="no">2</span>カウンターの数字<span class="sub">ボーナスとゲーム数</span></h2>
+        <div class="grid">
+          <label class="wide">通常時のゲーム数<em>（ATやボーナス中は除く）</em><span class="unit"><input id="kN" type="number" inputmode="numeric" step="1" value="" placeholder="3000"><span>G</span></span></label>
+          <label>BIG（BB）の回数<input id="kbb" type="number" inputmode="numeric" step="1" value="" placeholder="9"></label>
+          <label>REG（RB）の回数<input id="krb" type="number" inputmode="numeric" step="1" value="" placeholder="6"></label>
+        </div>
+        <details class="memo"><summary>ほかの数え方（AT機の初当たり・ぶどうなど）</summary>
+          <div class="grid" style="margin-top:10px">
+            <label>要素1の名前<input id="k1n" type="text" value="ボーナス"></label>
+            <label>要素1の回数<input id="k1" type="number" inputmode="numeric" step="1" value="" placeholder="12"></label>
+            <label>要素2の名前<input id="k2n" type="text" value="小役"></label>
+            <label>要素2の回数<input id="k2" type="number" inputmode="numeric" step="1" value=""></label>
+            <label>要素3の名前<input id="k3n" type="text" value=""></label>
+            <label>要素3の回数<input id="k3" type="number" inputmode="numeric" step="1" value=""></label>
+          </div>
+          <p class="note" style="margin-top:8px">BIG・REGを入れると要素1・2に自動で入ります。AT機は要素1に初当たりの回数。同じ当たりを2回数えない（合算とBIGを両方入れない）。</p>
+        </details>
+      </div>
+
+      <details class="step" id="k-cond">
+        <summary><span class="no">3</span>続けるときの条件<span class="sub" id="k-shop-sum"></span></summary>
+        <div class="grid">
+          <label>持ちメダルで打つ割合<em>（0%＝現金で借りながら）</em><span class="unit"><input id="khold" type="number" inputmode="decimal" step="any" value="100"><span>%</span></span></label>
+          <label>あと打つ時間<span class="unit"><input id="khours" type="number" inputmode="decimal" step="any" value="3"><span>時間</span></span></label>
+          <label>1時間に回すゲーム数<span class="unit"><input id="kgph" type="number" inputmode="numeric" step="10" value="700"><span>G</span></span></label>
+          <label>コイン持ち（50枚で）<span class="unit"><input id="kcoin" type="number" inputmode="decimal" step="any" value="" placeholder="40"><span>G</span></span></label>
+          <label>交換率（100円で何枚）<span class="unit"><input id="kxch" type="number" inputmode="decimal" step="any" value="5.6"><span>枚</span></span></label>
+          <label>1,000円で借りられるメダル<span class="unit"><input id="klend" type="number" inputmode="numeric" step="1" value="50"><span>枚</span></span></label>
+          <div class="steps wide" data-set="klend"><button type="button" data-v="50">50枚</button><button type="button" data-v="46">46枚</button></div>
+        </div>
+        <p class="note">等価でない店で現金を足しながら打つと、設定6でもマイナスになることがあります。</p>
+      </details>
+
+      <details class="step">
+        <summary><span class="no">4</span>設定ごとの確率と店の配分<span class="sub">機種を選ぶと入る</span></summary>
+        <table class="tbl" id="k-table"></table>
+        <div class="acts" id="k-prior"><button type="button" data-prior="50,20,15,7,5,3">ふだんの店（設定1が半分）</button><button type="button" data-prior="1,1,1,1,1,1">均等（イベント日など）</button></div>
+        <p class="note">「配分」は、その店にその設定が入っていそうな割合の見込み。ふだんの店は設定1が多いので、最初は設定1が半分にしてあります。回した数が少ないうちは「まだ判断できない」と出ます。</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- 演出 -->
+  <section id="ens" class="tabpage" hidden>
+    <div class="wrap">
+      <div class="step">
+        <h2>機種と演出をさがす</h2>
+        <select id="em" aria-label="機種"></select>
+        <p class="note" id="em-note"></p>
+        <label>見た演出<input id="eq" type="search" placeholder="赤保留・群・カットイン" autocomplete="off"></label>
+        <div class="chips" id="ecat"></div>
+      </div>
+      <div class="step">
+        <div class="ens" id="elist"></div>
+        <p class="note">数字は「その演出が出たときに当たる割合（信頼度）」。押すと説明と資料のちがいが出ます。<span id="e-legend"></span></p>
+      </div>
+      <div class="step">
+        <h2>どの機種にも共通の見方</h2>
+        <div class="guide">
+          <details open><summary>保留の色は強さの順</summary>
+            <p class="holds"><b style="background:#f4f4f4"></b>白 &lt; <b style="background:#3d8be2"></b>青 &lt; <b style="background:#3fb56b"></b>緑 &lt; <b style="background:#e2483d"></b>赤 &lt; <b style="background:#e8b93a"></b>金 &lt; <b style="background:linear-gradient(135deg,#e2483d,#e8a33a,#3fb56b,#3d8be2,#8a5bd6)"></b>虹（ほぼ確定）</p>
+            <p>順番はだいたい同じでも、何%かは機種でちがう（赤保留で2割台の機種もある）。保留が変わったら、変わった後の色で見る。</p>
+          </details>
+          <details><summary>信頼度は掛け算しない</summary>
+            <p>赤保留40%と群50%が両方出ても、40%×50%でも足し算でもない。重なるほど上がるのは確かだが、正確な値は資料の組み合わせの数字でしか分からない。</p>
+          </details>
+          <details><summary>演出で期待値は変わらない</summary>
+            <p>当たりかどうかは、玉が入った瞬間の抽選で決まっている。演出は後から知らせるだけ。激アツが外れても台の期待値は下がらない。続けるかは回転率で決める。</p>
+          </details>
+          <details><summary>やめるときの注意</summary>
+            <p>保留が残っているうちは席を立たない（もう買った抽選）。スロは前兆中やCZ・ATの抽選中にやめない。</p>
+          </details>
+          <details><summary>パチスロの演出</summary>
+            <p>AT機は演出の強さ＝当選の期待度。ジャグラーはGOGOランプが光れば必ずボーナス。レバーで光る「先ペカ」と止めた後の「後ペカ」があり、音や光の変化（プレミア）は確定やBIG濃厚の合図。</p>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 収支記録 -->
+  <section id="log" class="tabpage" hidden>
+    <div class="wrap">
+      <div class="result" aria-live="polite">
+        <span class="eyebrow">これまでの成績</span>
+        <span class="verdict" id="j-verdict"></span>
+        <dl class="kv" style="margin:0">
+          <dt>記録した回数</dt><dd id="j-n"></dd>
+          <dt>期待値の合計（台選びの成績）</dt><dd id="j-ev"></dd>
+          <dt>実際の収支の合計</dt><dd id="j-res"></dd>
+          <dt>差（運のブレ）</dt><dd id="j-luck"></dd>
+        </dl>
+        <p class="why">期待値の合計がプラスなら台選びは合っている。実際の収支との差は運で、回数を重ねるほど期待値に近づく。</p>
+      </div>
+      <div class="step">
+        <h2>1回分を記録</h2>
+        <div class="grid">
+          <label>日付<input id="jd" type="date"></label>
+          <label>機種<input id="jm" type="text" placeholder="e東京喰種"></label>
+          <label class="wide">打つと決めたときの期待値<span class="sign"><select id="jevs" aria-label="期待値の符号"><option value="+">プラス</option><option value="-">マイナス</option></select><span class="unit"><input id="jev" type="number" inputmode="numeric" step="1" value=""><span>円</span></span></span></label>
+          <label class="wide">実際の収支<span class="sign"><select id="jress" aria-label="勝ち負け"><option value="+">勝ち</option><option value="-">負け</option></select><span class="unit"><input id="jres" type="number" inputmode="numeric" step="1" value=""><span>円</span></span></span></label>
+        </div>
+        <div class="acts"><button type="button" class="main" id="j-add">記録する</button><button type="button" id="j-undo" hidden>消したのを戻す</button></div>
+        <p class="note" id="j-msg">パチンコ・天井のタブの「この台を収支に記録」で、機種と期待値が入ります。記録はこのスマホの中だけ。</p>
+      </div>
+      <div class="step"><h2>これまでの記録</h2><div id="j-list"></div></div>
+    </div>
+  </section>
+
+  <details class="step" id="presets-panel">
+    <summary>この台の数字を保存・読み込み</summary>
+    <div class="presets">
+      <input id="pname" type="text" placeholder="名前（例：〇〇店 5番台）" aria-label="保存する名前">
+      <button class="btn" id="psave">保存</button>
+      <div class="row"><select id="plist" aria-label="保存した台"></select><button class="btn ghost" id="pload">読む</button><button class="btn ghost" id="pdel">消す</button></div>
+    </div>
+    <p class="note" id="pmsg">保存はこのスマホの中だけ（ほかの端末には出ません）。</p>
+    <button type="button" class="btn ghost jbtn" id="preset-reset">このタブの数字を最初に戻す</button>
+  </details>
+</div>
+
+<script>
+// 計算（build.py が calc.js をそのまま埋め込む。test.js でシミュレーションと照合済み）
+/*CALC*/const Calc = {
+  /** 台選び：お金を使う前に、データカウンターの数字だけで候補の台1台の見込みを出す。
+   *  c.kind：'ceil'（スロの天井：いまのゲーム数）／'set'（スロの設定：今日のゲーム数とBIG・REG）／'yu'（パチンコの遊タイム：大当たり後の回転数）。
+   *  m：機種データ。ctx：店の条件 { slot:{xch, lendC, hold}, set:{gph, hours, xch, lendC, hold, prior, coin}, pachi:{lend, xch, hold} }。
+   *  返す ev は「この台に座ったときの見込みの収支（円）」：天井は当たるまで、設定は ctx.set.hours 時間打ち続けたとき、遊タイムは当たるまで */
+  candidate(c, m, ctx) {
+    const { pct } = Calc.fmt;
+    if (!m) return { ok: false, why: '機種を選んでください' };
+    if (c.kind === 'ceil') {
+      if (m.ceilingG == null) return { ok: false, why: '天井のない機種（設定で比べる）' };
+      if (!(c.g >= 0)) return { ok: false, why: 'いまのゲーム数を入れてください' };
+      if (!(c.W0 >= 0)) return { ok: false, why: '当たり1回で増える枚数を入れてください' };
+      const isG = (m.ceilingUnit || 'G') === 'G';
+      const Gn = isG ? m.ceilingG : m.ceilingGApprox, Gr = isG ? m.ceilingResetG : m.ceilingResetGApprox;
+      if (!(Gn > 0)) return { ok: false, why: '天井をゲーム数で決められない機種' };
+      const p = Array.isArray(m.pCeil) && m.pCeil[0] > 1 ? m.pCeil[0] : m.p1;
+      const s = ctx.slot;
+      const v = { p, G: c.reset && Gr ? Gr : Gn, g: c.g, W0: c.W0, W1: c.W1 >= 0 ? c.W1 : c.W0, c: m.coin50 > 0 ? m.coin50 : 32, xch: s.xch, hold: s.hold, lendC: s.lendC, zen: c.zen > 0 ? c.zen : 0 };
+      const mix = c.reset && m.ceilingResetMix ? m.ceilingResetMix : null;
+      if (mix) v.G = Math.max(...mix.map((x) => x.G));
+      const r = mix ? Calc.slotMix(v, mix) : Calc.slot(v);
+      const gainMax = Calc.gainCheck({ ...v, G: Gn }, m.payout && m.payout[0]);
+      const vd = Calc.slotVerdict({ overCeil: v.g > v.G, ev: r.evYen, evStop: null, gainMax, payout1: m.payout && m.payout[0], noZen: !(v.zen > 0), approxUnit: isG ? null : m.ceilingUnit, w1Blank: !(c.W1 >= 0), unsure: !c.W0sure, lowEV: null });
+      return { ok: true, ev: r.evYen, cls: vd.cls, text: vd.text, gainMax, suspect: gainMax !== null, hours: r.games / (ctx.slot.gph > 0 ? ctx.slot.gph : 700), what: '当たるまで打つ', detail: `いま${c.g}G・天井${mix ? `${r.nMin + c.g}〜${v.G}` : v.G}G（あと${mix ? `${r.nMin}〜${r.n}` : Math.max(0, v.G - c.g)}G）` };
+    }
+    if (c.kind === 'set') {
+      if (!Array.isArray(m.pBySetting) || !Array.isArray(m.payout)) return { ok: false, why: '設定の数字がない機種' };
+      if (!(c.n > 0)) return { ok: false, why: '今日の通常時のゲーム数を入れてください' };
+      const multi = Array.isArray(m.pBB) && Array.isArray(m.pRB);
+      const N = c.n;
+      const elems = multi ? [{ k: c.bb || 0, N, d: m.pBB }, { k: c.rb || 0, N, d: m.pRB }]
+        : [{ k: m.type === 'ノーマル' ? (c.bb || 0) + (c.rb || 0) : c.k1 || 0, N, d: m.pBySetting }];
+      if (elems.some((e) => e.k > N)) return { ok: false, why: '回数がゲーム数より多い' };
+      const st = ctx.set;
+      const post = Calc.setting(elems, st.prior, multi);
+      if (post.every((x) => x === 0)) return { ok: false, why: 'この機種は計算できない' };
+      const coin = m.coin50 > 0 ? m.coin50 : st.coin;
+      const opt = st.hold < 1 && coin > 0 ? { hours: Math.min(st.hours, 8), d: m.pBySetting.map((x) => (x > 1 ? x : null)), c: coin, spread: m.type !== 'ノーマル', skip: post.map((x) => x < 0.01) } : null;
+      const ev = Calc.settingEV(post, m.payout.map((x) => (x > 0 ? x : null)), st.gph, st.xch, st.hold, st.lendC, opt);
+      const best = post.indexOf(Math.max(...post)), sure = post[best] >= 0.5, high = post[3] + post[4] + post[5];
+      const head = sure ? `設定${best + 1}の可能性が高い（${pct(post[best])}）` : 'まだ設定は判断できない';
+      const vd = Calc.setVerdict({ okEV: Number.isFinite(ev.evHour), pending: false, missing: ev.missing, evHour: ev.evHour, sure, head, high });
+      return { ok: Number.isFinite(ev.evHour), why: '機械割がない', ev: ev.evHour * st.hours, perHour: ev.evHour, hours: st.hours, cls: vd.cls, text: vd.text, what: `${st.hours}時間打ち続ける`, detail: `設定4以上 ${pct(high)}・今日${N}G` };
+    }
+    if (c.kind === 'yu') {
+      if (!m.yutime) return { ok: false, why: '遊タイムの数字がない機種' };
+      if (!(c.s >= 0)) return { ok: false, why: '大当たり後の回転数を入れてください' };
+      const y = Calc.machineY(m);
+      if (!y) return { ok: false, why: 'この機種は計算できない' };
+      const pc = ctx.pachi;
+      // 回転率が分からないうちは、厳しめの資料のボーダーちょうど（ふだんの期待値0）として、遊タイムに近いぶんの価値だけを出す
+      const base = Calc.pachinko({ P: y.P, R: 20, Y: y.Ystrict, lend: pc.lend, xch: pc.xch, hold: pc.hold, sph: 200, hours: 1 });
+      const R = c.R > 0 ? c.R : base.border;
+      const r = Calc.pachinko({ P: y.P, R, Y: y.Ystrict, lend: pc.lend, xch: pc.xch, hold: pc.hold, sph: 200, hours: 1 });
+      // 資料のボーダーは遊タイムこみなので、遊タイムを足す計算には「遊タイムのぶんを抜いた平均出玉」を使う（二重に数えない）
+      const Yb = Calc.yutimeY(y.P, y.bMax, m.yutime.T, m.yutime.J);
+      const yu = Calc.yutime({ P: y.P, T: m.yutime.T, s: c.s, J: m.yutime.J, Y: Yb, Y2: Yb, costSpin: r.cost, e: r.e });
+      const ev = yu.evYen - r.left;
+      const cls = c.s >= m.yutime.T ? 'warn' : ev >= 0 ? 'warn' : 'bad';
+      const text = c.s >= m.yutime.T ? '遊タイムの回転数を超えている：数字を確かめて'
+        : ev < 0 ? '期待値マイナス：まだ早い' : c.R > 0 ? 'プラスの見込み。座ったら回転率を測って確かめる' : 'プラスの見込み（回転率はボーダーちょうどとして計算。座ったら回転率を測る）';
+      const sph = ctx.pachi.sph > 0 ? ctx.pachi.sph : 200;
+      return { ok: true, ev, cls, text, hours: yu.games / sph, what: '当たるまで打つ', detail: `遊タイムまであと${Math.max(0, m.yutime.T - c.s)}回転・入る確率 ${pct(yu.reach)}` };
+    }
+    return { ok: false, why: '種類を選んでください' };
+  },
+  /** 遊タイム機の「遊タイムのぶんを抜いた」平均出玉。資料の等価ボーダー Rb は遊タイムこみで出してあるので、
+   *  ボーダーの回転率で大当たり直後（0回転）から当たるまで打った期待値が0になる出玉を逆算する（等価・現金：1回転 1000/Rb 円、1玉4円）。
+   *  これを使うと、ボーダーちょうどの台では 0回転で期待値0、遊タイムに近いほどプラス、になる */
+  yutimeY(P, Rb, T, J) {
+    const q = 1 / P, reach = Math.pow(1 - q, T), games = (1 - reach) / q, pJ = 1 - Math.pow(1 - q, J);
+    return (games * (1000 / Rb)) / (4 * ((1 - reach) + reach * pJ));
+  },
+  /** 当たり1回の枚数の上限の目安。設定1の機械割が100%未満の機種は、0Gから当たるまで打つと平均でマイナスになる
+   *  （1回の当たりで増える枚数の平均 ＜ 0Gから当たるまでに使う枚数）。入れた枚数でこれを破るなら、枚数が多すぎる。
+   *  v：Calc.slot の入力（通常の天井）。payout1：設定1の機械割（%）。破っていれば上限の枚数、いなければ null */
+  gainCheck(v, payout1) {
+    if (!(payout1 > 0 && payout1 < 100)) return null;
+    const r0 = Calc.slot({ ...v, g: 0 });
+    return r0.payout > r0.coinsIn ? Math.floor(r0.coinsIn) : null;
+  },
+  /** 候補を見込みの高い順（1時間あたり）に。入れた数字があやしい台（当たりの枚数が機械割から見て多すぎる）はその後ろ、計算できない台はいちばん後ろ */
+  rankCandidates(list) {
+    const tier = (x) => (!x.res.ok ? 2 : x.res.suspect ? 1 : 0);
+    const key = (x) => (x.res.hours > 0 ? x.res.ev / Math.max(x.res.hours, 1 / 6) : x.res.ev); // 時給（10分未満は10分として、端数で大きくしすぎない）
+    return [...list].sort((a, b) => tier(a) - tier(b) || (a.res.ok && b.res.ok ? key(b) - key(a) : 0));
+  },
+  pachinko(v) {
+    const { P, R, Y, lend, xch, hold, sph, hours } = v; // lend：貸し玉1玉の円（4/1）、xch：100円あたりの交換玉数、hold：持ち玉比率(0〜1)
+    const e = 100 / xch; // 1玉の交換価値（円）
+    const ballsPerSpin = 1000 / lend / R;
+    const costCash = 1000 / R; // 現金で1回転にかかる円
+    const costHold = ballsPerSpin * e; // 持ち玉で1回転にかかる円（換金した場合の価値）
+    const cost = (1 - hold) * costCash + hold * costHold;
+    const gain = (Y / P) * e; // 1回転あたりの期待出玉の価値
+    const evSpin = gain - cost;
+    const spins = sph * hours;
+    const border = (h, x) => {
+      const ee = 100 / x;
+      return ((1 - h) * 1000 + h * (1000 / lend) * ee) / ((Y / P) * ee);
+    };
+    const hitWithin = (n) => 1 - Math.pow(1 - 1 / P, n);
+    // 現金は1,000円単位で借りるので、やめるときに残った玉（平均で（1,000円分の玉数−1）÷2 玉）は交換価値でしか戻らない
+    const left = Calc.leftover(1000 / lend, lend, e, hold);
+    return {
+      e, cost, gain, evSpin, spins, left,
+      evHour: evSpin * sph,
+      evTotal: evSpin * spins - left,
+      border: border(hold, xch),
+      borderCash: border(0, xch),
+      hitInSession: hitWithin(spins),
+      hamari: [1, 2, 3].map((k) => ({ k, p: Math.pow(1 - 1 / P, k * P) })),
+      avgInvest: P * costCash,
+      borderOf: border,
+    };
+  },
+  /** 機種データから「大当たり確率 P の当たり1回あたりの平均出玉」Y を出す。
+   *  資料の平均出玉は「どの確率の当たり1回あたりか」がまちまち（合算の初当たりあたりの値を図柄揃いの確率と組み合わせると、
+   *  ボーダーが倍になる誤りになる）ので、2資料以上で照合した等価ボーダーから Y＝250×P÷ボーダー で逆算する。
+   *  Ystrict は資料の中で一番厳しい（高い）ボーダーから出した Y（判定を厳しめにするため） */
+  machineY(m) {
+    const P = m.P;
+    const bs = [m.borderEquiv, ...Object.entries(m.borderBySource || {}).filter(([k, x]) => x > 0 && !/garbled|unreliable/.test(k)).map(([, x]) => x)].filter((x) => x > 0);
+    if (!(P > 1) || !bs.length) return null;
+    const b = m.borderEquiv > 0 ? m.borderEquiv : bs[0], bMax = Math.max(...bs), bMin = Math.min(...bs);
+    return { P, Y: (250 * P) / b, Ystrict: (250 * P) / bMax, border: b, bMax, bMin };
+  },
+  fmt: {
+    yen: (x) => `${x >= 0 ? '+' : '−'}${Math.round(Math.abs(x)).toLocaleString('ja-JP')}円`,
+    pct: (x) => (x > 0.995 ? '99%以上' : x < 0.005 && x > 0 ? '1%未満' : `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`),
+    man: (x) => (Math.abs(x) >= 10000 ? `${(x / 10000).toFixed(1)}万円` : `${Math.round(x).toLocaleString('ja-JP')}円`),
+  },
+  /** パチンコの判定。evNormal：資料の代表のボーダーでの期待値、evStrict：いちばん厳しい資料のボーダーでの期待値（strict＝資料がばらつくとき）、
+   *  ci：回転率の確からしさ（rateCI の結果。測っていなければ null）、segN：1,000円ごとの区切りの数。
+   *  「打つ」は、厳しめのボーダーでもプラス・区切り3回以上・ボーダーを超えている確率95%以上のときだけ */
+  pachiVerdict({ evNormal, evStrict, strict, strictBorder, ci, segN }) {
+    const { pct, man } = Calc.fmt;
+    const more = (y) => (Number.isFinite(y) && y <= 100000 ? `あと${man(Math.ceil(y / 1000) * 1000)}ほど測る` : 'ボーダーぎりぎりで期待値はほぼ0');
+    if (evStrict >= 0) {
+      if (!ci) return { cls: 'warn', text: `ボーダー超え（${strict ? '厳しめの資料でも' : 'この数字なら'}）：下の「2 回転率を測る」で確かめてから打つ` };
+      if (segN < 3) return { cls: 'warn', text: `たぶんボーダー超え：1,000円ごとの区切りをあと${3 - segN}回（台のムラを見てから判定）` };
+      if (ci.pAbove >= 0.95) return { cls: 'good', text: `ボーダー超え（95%以上たしか${strict ? '・厳しめの資料で' : ''}）：打つ` };
+      return { cls: 'warn', text: `たぶんボーダー超え（${pct(ci.pAbove)}）：${more(ci.moreYen)}` };
+    }
+    if (evNormal >= 0) return { cls: 'warn', text: `資料によってはボーダー未満（厳しめのボーダー ${strictBorder.toFixed(1)}回転）：期待値はほぼ0` };
+    if (!ci || ci.pAbove <= 0.05) return { cls: 'bad', text: 'ボーダー未満：やめる' };
+    return { cls: 'bad', text: `たぶんボーダー未満（超えている確率 ${pct(ci.pAbove)}）：やめどき` };
+  },
+  /** スロ天井の判定。「狙い目」は、期待値プラス・軍資金でやめても大丈夫・前兆を入れた・天井がゲーム数・天井時の獲得を入れた・平均獲得が確か、のすべてのときだけ */
+  slotVerdict({ overCeil, ev, evStop, gainMax, payout1, noZen, approxUnit, w1Blank, unsure, lowEV }) {
+    const { yen } = Calc.fmt;
+    if (overCeil) return { cls: 'warn', text: 'いまのゲーム数が天井を超えています。数字を確かめて' };
+    if (ev < 0) return { cls: 'bad', text: '期待値マイナス：打たない' };
+    if (gainMax !== null && gainMax !== undefined) return { cls: 'warn', text: `当たり1回で増える枚数が多すぎます。この機種は設定1の機械割が${payout1}%なので、平均はおよそ${gainMax}枚より少ないはず（このままだと期待値が高く出る）` };
+    if (evStop !== null && evStop !== undefined && evStop < 0) return { cls: 'bad', text: `軍資金が足りない：打たない（天井まで届かずやめると平均 ${yen(evStop)}）` };
+    if (noZen) return { cls: 'warn', text: 'プラスの見込み。ただし前兆が0のままなので高めに出ています（3 で前兆を入れる）' };
+    if (approxUnit) return { cls: 'warn', text: `プラスの見込み。天井は${approxUnit}をゲーム数に直した目安なので、${approxUnit}の貯まり具合も見る` };
+    if (w1Blank) return { cls: 'warn', text: 'プラスの見込み。天井で当たったときの枚数も入れると正確になる' };
+    if (unsure) return { cls: 'warn', text: 'プラスの見込み。当たりの枚数は、記録が10回分たまるまでは目安' };
+    if (lowEV !== null && lowEV !== undefined && lowEV < 0) return { cls: 'warn', text: 'プラスの見込み。ただし当たりの枚数のぶれ次第でマイナスもありうる（記録を増やす）' };
+    return { cls: 'good', text: '期待値プラス：打つ' };
+  },
+  /** 設定推測の判定。「続行」は、機械割がそろっていて・計算が済んでいて・設定が判断でき（最大の事後確率50%以上）・期待値プラスのときだけ */
+  setVerdict({ okEV, pending, missing, evHour, sure, head, high }) {
+    const { yen, pct } = Calc.fmt;
+    if (!okEV) return { cls: 'warn', text: `${head}（設定4以上の合計 ${pct(high)}。機械割を入れると続けるかの判定が出る）` };
+    if (pending) return { cls: 'warn', text: `計算中…（現金で打つ分の正確な期待値を出しています。${head}）` };
+    if (evHour < 0) return { cls: 'bad', text: `やめどき：1時間 ${yen(evHour)} の見込み（${head}）` };
+    if (missing && missing.length) return { cls: 'warn', text: `${head}。設定${missing.join('・')}の機械割が空なので、期待値はそれを除いた見込み` };
+    if (!sure) return { cls: 'warn', text: `続行候補：1時間 ${yen(evHour)}（${head}。店の配分の見込みしだいで変わる）` };
+    return { cls: 'good', text: `続行：1時間 ${yen(evHour)} の見込み（${head}）` };
+  },
+  /** 1,000円ごとの区切り：打ち始めからの累計 pts=[{y:使った円, s:回った数}] を区切りごと [{s, m:千円数}] に。回転数が減っている区切り（入力の誤り）は使わない。1回も回らなかった区切りは使う */
+  segsFromPts(pts) {
+    const out = [];
+    let py = 0, ps = 0;
+    // 回転数が減っている点（入力の誤り）は飛ばし、次の区切りは最後の正しい点から数える
+    for (const x of pts) { if (x.y > py && x.s >= ps) { out.push({ s: x.s - ps, m: (x.y - py) / 1000 }); py = x.y; ps = x.s; } }
+    return out;
+  },
+  /** 1,000円単位で借りた玉・メダルの、やめるときの残りの損（円）。units：1,000円で借りられる数、unitYen：1つの貸し値、e：交換価値。
+   *  使った数は1,000円分の倍数とは限らないので、最後の1,000円分の残りは平均（units−1）÷2。持ち玉・持ちメダルだけで打つ（hold＝1）なら0 */
+  leftover(units, unitYen, e, hold) {
+    const h = hold > 0 ? Math.min(1, hold) : 0;
+    return h >= 1 || !(units > 1) ? 0 : (1 - h) * ((units - 1) / 2) * Math.max(0, unitYen - e);
+  },
+  /** 現金で借りるメダル1枚の円。lendC：1,000円で借りられる枚数（50枚＝20円。消費税分で46枚の店もある＝21.7円） */
+  coinYen(lendC) {
+    return 1000 / (lendC > 0 ? lendC : 50);
+  },
+  slot(v) {
+    const { p, G, g, W0, W1, c, xch, hold } = v; // c：50枚あたりのゲーム数、xch：100円あたりの交換枚数
+    const zen = v.zen > 0 ? v.zen : 0; // 当選してから当たりが始まるまでの前兆ゲーム数（当たり1回ごとに必ずかかる）
+    const cy = Calc.coinYen(v.lendC);
+    const q = 1 / p;
+    const n = Math.max(0, G - g);
+    const e = 100 / xch;
+    const u = 50 / c; // 1ゲームに使う枚数
+    const reach = Math.pow(1 - q, n);
+    const games = (n === 0 ? 0 : (1 - reach) / q) + zen;
+    const coinsIn = games * u;
+    const payout = n === 0 ? W1 : W0 * (1 - reach) + W1 * reach;
+    const yenPerCoinIn = (1 - hold) * cy + hold * e;
+    const left = games > 0 ? Calc.leftover(v.lendC > 0 ? v.lendC : 50, cy, e, hold) : 0; // 1,000円単位で借りた残りのメダル
+    const evYen = payout * e - coinsIn * yenPerCoinIn - left;
+    return {
+      n, reach, games, coinsIn, payout, evYen, left,
+      evCoins: payout - coinsIn,
+      maxInvest: (n + zen) * u * cy,
+      within: [100, 200, 300].map((k) => ({ k, p: k >= n ? 1 : 1 - Math.pow(1 - q, k) })),
+    };
+  },
+  /** 天井が抽選で決まる台（ミリオンゴッドの設定変更時 510/1000/1480G など）。ceils=[{G, w:選ばれる割合}]。
+   *  いま g ゲームまで当たっていない ⇒ g 以下の天井は選ばれていない。g より先の天井どうしは、ここまで外れる確率が同じ (1−q)^g なので、
+   *  選ばれている確率は元の割合 w のまま比べればよい。期待値などはその重みで平均する */
+  slotMix(v, ceils) {
+    const live = ceils.filter((c) => c.G > v.g && c.w > 0);
+    if (!live.length) return Calc.slot({ ...v, G: Math.max(...ceils.map((c) => c.G)) });
+    const W = live.reduce((a, c) => a + c.w, 0);
+    const parts = live.map((c) => ({ w: c.w / W, r: Calc.slot({ ...v, G: c.G }) }));
+    const avg = (f) => parts.reduce((a, x) => a + x.w * f(x.r), 0);
+    const q = 1 / v.p;
+    return {
+      n: Math.max(...parts.map((x) => x.r.n)), nMin: Math.min(...parts.map((x) => x.r.n)),
+      reach: avg((r) => r.reach), games: avg((r) => r.games), coinsIn: avg((r) => r.coinsIn), payout: avg((r) => r.payout),
+      evYen: avg((r) => r.evYen), evCoins: avg((r) => r.evCoins),
+      maxInvest: Math.max(...parts.map((x) => x.r.maxInvest)),
+      within: [100, 200, 300].map((k) => ({ k, p: avg((r) => (k >= r.n ? 1 : 1 - Math.pow(1 - q, k))) })),
+      mix: parts.map((x) => ({ G: x.r.n + v.g, w: x.w })),
+    };
+  },
+  /** 期待値がプラスになる最初の現在ゲーム数（10G刻み）と、ゲーム数ごとの期待値 */
+  slotCurve(v) {
+    const pts = [];
+    let start = null;
+    for (let g = 0; g <= v.G; g += 10) {
+      const r = v.ceils ? Calc.slotMix({ ...v, g }, v.ceils) : Calc.slot({ ...v, g });
+      pts.push({ g, ev: r.evYen });
+      if (start === null && r.evYen >= 0) start = g;
+    }
+    return { pts, start };
+  },
+  /** 設定推測：各要素（回数k / 試行N / 設定ごとの確率の分母 d）から事後確率。
+   *  prior：店の設定配分（6つ、合計は問わない。省略で均等）。d が空（解析値なし）の設定は外す（事後0） */
+  setting(elems, prior, multinomial) {
+    const pr0 = prior && prior.length === 6 ? prior : [1, 1, 1, 1, 1, 1];
+    const ok = [0, 1, 2, 3, 4, 5].map((s) => pr0[s] > 0 && elems.every((el) => el.d[s] > 1));
+    // multinomial：要素が「同じ1ゲームで重ならない出目」（ジャグラーのBIG・REG・ぶどう）なら多項分布で正確に。
+    // そうでなければ要素ごとの二項分布の掛け算（重なりがありうる要素を別々に数えるとき）
+    const logs = [0, 1, 2, 3, 4, 5].map((s) => {
+      if (!ok[s]) return -Infinity;
+      if (multinomial) {
+        const ps = elems.map((el) => 1 / el.d[s]), rest = 1 - ps.reduce((a, b) => a + b, 0);
+        if (!(rest > 0)) return -Infinity;
+        const N = elems[0].N, K = elems.reduce((a, el) => a + el.k, 0);
+        return Math.log(pr0[s]) + elems.reduce((acc, el, i) => acc + el.k * Math.log(ps[i]), 0) + (N - K) * Math.log(rest);
+      }
+      return Math.log(pr0[s]) + elems.reduce((acc, el) => {
+        const pr = 1 / el.d[s];
+        return acc + el.k * Math.log(pr) + (el.N - el.k) * Math.log(1 - pr);
+      }, 0);
+    });
+    const mx = Math.max(...logs);
+    if (!Number.isFinite(mx)) return [0, 0, 0, 0, 0, 0];
+    const w = logs.map((l) => Math.exp(l - mx));
+    const sum = w.reduce((a, b) => a + b, 0);
+    return w.map((x) => x / sum);
+  },
+  /** 設定の事後確率×機械割（%）→ 打ち続けたときの1時間あたりの期待値（円）。gph：1時間に回すゲーム数（3枚掛け）
+   *  機械割が空の設定に事後確率が1%以上残っていれば missing に入れる（その分は計算に入らない） */
+  /** 現金で打ち続けたときに借りる枚数の期待値（正確な計算）。1ゲームごとに3枚入れ、確率 pb で B 枚・確率 ps で 8 枚が出る。
+   *  手元が3枚未満なら足りない分を借りる。D＝いまの差枚が「これまでの一番低いところ」より何枚上か、の分布を1ゲームずつ動かす（動的計画法）。
+   *  残りゲーム数×3 より上にいる分は、もう一番低いところを下回らないので切り捨てる。結果はキャッシュする */
+  _cashMemo: new Map(),
+  cashBought(T, pb, B, ps, spread) {
+    // 1,400ゲーム（700G/時で2時間）までは正確な計算。その先は、同じ1回の計算で出る「打つ長さごとの借りる枚数」に
+    // a＋b·t＋c·√t を当てはめて延ばす（負ける台は t に比例、勝つ台は頭打ち、の両方に合う形。8時間で時給の差は約10円以内：test.js。スマホで重くならない長さにした）
+    const T0 = 1400;
+    const cv = Calc.cashCurve(Math.min(T, T0), pb, B, ps, spread);
+    if (T <= cv.length) return cv[T - 1];
+    let S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], y = [0, 0, 0];
+    for (let t = Math.floor(T0 / 3); t <= T0; t += 7) {
+      const f = [1, t, Math.sqrt(t)], v = cv[t - 1];
+      for (let a = 0; a < 3; a++) { y[a] += f[a] * v; for (let b = 0; b < 3; b++) S[a][b] += f[a] * f[b]; }
+    }
+    const A = S.map((r, k) => [...r, y[k]]);
+    for (let a = 0; a < 3; a++) {
+      let piv = a; for (let k = a + 1; k < 3; k++) if (Math.abs(A[k][a]) > Math.abs(A[piv][a])) piv = k;
+      [A[a], A[piv]] = [A[piv], A[a]];
+      for (let k = 0; k < 3; k++) { if (k === a) continue; const f = A[k][a] / A[a][a]; for (let b = a; b < 4; b++) A[k][b] -= f * A[a][b]; }
+    }
+    const c = A.map((r, k) => r[3] / r[k]);
+    return Math.max(cv[T0 - 1], c[0] + c[1] * T + c[2] * Math.sqrt(T));
+  },
+  cashReady(T, pb, B, ps, spread) {
+    return Calc._cashMemo.has([Math.min(T, 1400), pb, B, ps, spread ? 1 : 0].join('|'));
+  },
+  /** 打つ長さ t＝1〜T ゲームそれぞれの「借りる枚数の期待値」（1回の動的計画法でまとめて出る）。結果は覚えておく */
+  cashCurve(T, pb, B, ps, spread) {
+    // spread：1回の獲得がばらつく台（AT機）。平均 B の指数分布を12段に分けて、段ごとの枚数へ飛ぶ。なしなら毎回 B 枚（ジャグラーのボーナス）
+    const key = [T, pb, B, ps, spread ? 1 : 0].join('|');
+    if (Calc._cashMemo.has(key)) return Calc._cashMemo.get(key);
+    let jumps = [B];
+    if (spread) {
+      const K = 12, raw = Array.from({ length: K }, (_, k) => -Math.log(1 - (k + 0.5) / K));
+      const m = raw.reduce((a, b) => a + b, 0) / K;
+      jumps = raw.map((x) => Math.max(1, Math.round((x / m) * B))); // 平均が B になるよう合わせる
+    }
+    const pj = pb / jumps.length, maxJ = Math.max(...jumps);
+    // D＝いまの差枚が「これまでの一番低いところ」より何枚上か。2つの配列を入れかえて使い、確率がほぼ0（1e-15未満）の上のほうは捨てる
+    const cap = 3 * T + 3; // これより上は T ゲームのうちに最低を更新しない
+    const size = cap + maxJ + 16;
+    let cur = new Float64Array(size), nxt = new Float64Array(size);
+    cur[0] = 1;
+    let len = 1, EC = 3; // 1ゲーム目の3枚
+    const out = new Float64Array(T);
+    out[0] = EC;
+    const p0 = 1 - pb - ps;
+    for (let j = 0; j < T - 1; j++) {
+      const nlen = Math.min(len + maxJ + 8, cap + 1);
+      nxt.fill(0, 0, nlen + 1);
+      for (let D = 0; D < len; D++) {
+        const w = cur[D];
+        if (w === 0) continue;
+        const d0 = D - 3; // 何も出ない
+        if (d0 < 0) { EC += w * p0 * -d0; nxt[0] += w * p0; } else nxt[d0] += w * p0;
+        const d1 = D + 5; if (d1 < nlen) nxt[d1] += w * ps; // 8枚役
+        for (let q = 0; q < jumps.length; q++) { const d2 = D - 3 + jumps[q]; if (d2 < nlen) nxt[d2] += w * pj; } // 当たり
+      }
+      let hi = nlen - 1;
+      while (hi > 0 && nxt[hi] < 1e-15) hi--;
+      len = hi + 1;
+      const t = cur; cur = nxt; nxt = t;
+      out[j + 1] = EC;
+    }
+    if (Calc._cashMemo.size > 100) Calc._cashMemo.clear(); // 覚えておく数の上限
+    Calc._cashMemo.set(key, out);
+    return out;
+  },
+  settingEV(post, payout, gph, xch, hold, lendC, opt) {
+    // 打ち続けるときは出たメダルをそのまま打つので、お金が動くのは差枚（入れた×(機械割−1)）だけ。
+    // 持ちメダルで打つ分（hold）：差枚 × 交換価値 e。
+    // 現金で打つ分（1−hold）：手元のメダルが尽きるたびに現金で借りる（1枚 cy）。借りた枚数 C は「打ち始めからの差枚の一番深い落ち込み」なので、
+    //   期待値 ＝ e×差枚 −（cy−e）×E[C]。E[C] は、ボーナス（確率 1/d、1回 B 枚）と小役（コイン持ち c から出す戻り）の出方で、Calc.cashBought が正確に出す。
+    //   opt={hours, d:[6], c, spread（AT機＝1回の獲得がばらつく）} がないときは長い時間の近似（減った差枚を貸し値で買う。増えるときは借りる分を無視＝高めに出る）
+    const e = 100 / xch, coinsIn = gph * 3, cy = Calc.coinYen(lendC);
+    let pending = false;
+    const per = payout.map((r, i) => {
+      if (!(r > 0)) return null;
+      const net = coinsIn * (r / 100 - 1); // 1時間の差枚の平均
+      const stash = net * e;
+      if (hold >= 1) return stash;
+      // 事後確率がほぼ0（1%未満）の設定は、重い計算をせず近い値（長い時間の近似）で平均に残す（外すと残りで割り直して高く出る）
+      if (opt && opt.skip && opt.skip[i]) return hold * stash + (1 - hold) * (net >= 0 ? net * e : net * cy);
+      const d = opt && opt.d ? opt.d[i] : null, c = opt ? opt.c : null, H = opt ? opt.hours : null, spread = !!(opt && opt.spread);
+      if (!(d > 1 && c > 0 && H > 0)) return hold * stash + (1 - hold) * (net >= 0 ? net * e : net * cy);
+      const T = gph * H, mu = 3 * (r / 100 - 1);
+      const ms = Math.max(0, 3 - 50 / c); // 小役の戻り（1ゲームあたり）
+      const B = (3 * (r / 100) - ms) * d; // ボーナス1回の平均の枚数
+      // ボーナスの枚数は整数に丸め、平均（3×機械割）が変わらないよう確率で合わせる。小役は8枚役として戻りをそろえる
+      const Bi = Math.max(1, Math.round(B)), pb = B > 0 ? (3 * (r / 100) - ms) / Bi : 0, ps = ms / 8;
+      if (opt.cacheOnly && !Calc.cashReady(Math.round(T), pb, Bi, ps, spread)) { pending = true; return hold * stash + (1 - hold) * (net >= 0 ? net * e : net * cy); }
+      const EC = Calc.cashBought(Math.round(T), pb, Bi, ps, spread);
+      const cash = (e * mu * T - (cy - e) * EC) / H;
+      return hold * stash + (1 - hold) * cash;
+    });
+    let ev = 0, w = 0;
+    const missing = [];
+    post.forEach((p, i) => { if (per[i] === null) { if (p >= 0.01) missing.push(i + 1); } else { ev += p * per[i]; w += p; } });
+    return { evHour: w > 0 ? ev / w : NaN, per, missing, covered: w, pending };
+  },
+  /** 回転率の確からしさ。spins：測った回転数、yen：使った金額、lend：貸し玉（円/玉）、border：比べるボーダー。
+   *  1玉ごとに確率 s でスタートに入る（二項分布）とみた幅。実際の台は寄りのムラや保留でこれよりブレるので、幅は最低限の見積もり */
+  rateCI(spins, yen, lend, border, segs) {
+    const m = yen / 1000, balls = yen / lend, s = Math.min(Math.max(spins / balls, 1e-9), 1 - 1e-9);
+    const R = spins / m;
+    const vBin = (1000 / lend) * s * (1 - s); // 1,000円あたりの回転数の分散（二項分布の最低限）
+    // 区切りごとの記録 segs=[{s:回転数, m:千円数}] が3つ以上あれば、実際のブレ（寄りのムラ・保留あふれ）を測る：Σ(s−R·m)²/m ÷(区切り数−1)
+    let vEmp = NaN, df = Infinity;
+    if (segs && segs.length >= 3) {
+      vEmp = segs.reduce((a, x) => a + ((x.s - R * x.m) ** 2) / x.m, 0) / (segs.length - 1);
+      df = segs.length - 1;
+    }
+    const empUsed = Number.isFinite(vEmp) && vEmp > vBin;
+    const v1 = empUsed ? vEmp : vBin;
+    const se = Math.sqrt(v1 / m);
+    const z = se > 0 ? (R - border) / se : (R >= border ? Infinity : -Infinity);
+    const tq = empUsed ? Calc.tQuant975(df) : 1.96;
+    const need = R === border ? Infinity : (1.645 * 1.645 * v1) / ((R - border) * (R - border)); // 片側95%で言い切れるまでの千円数
+    return { R, se, lo: R - tq * se, hi: R + tq * se, pAbove: empUsed ? Calc.tcdf(z, df) : Calc.phi(z), moreYen: Math.max(0, need - m) * 1000, empUsed, vBin, vEmp, df };
+  },
+  /** t分布の累積（自由度 df）。正則化不完全ベータ関数で計算 */
+  tcdf(t, df) {
+    if (!Number.isFinite(df)) return Calc.phi(t);
+    if (t === Infinity) return 1;
+    if (t === -Infinity) return 0;
+    const ib = Calc.ibeta(df / (df + t * t), df / 2, 0.5); // P(|T|>|t|)
+    return t >= 0 ? 1 - ib / 2 : ib / 2;
+  },
+  /** t分布の97.5%点（両側95%の幅） */
+  tQuant975(df) {
+    if (!Number.isFinite(df)) return 1.96;
+    let lo = 0, hi = 100;
+    for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (Calc.tcdf(mid, df) < 0.975) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  },
+  /** 正則化不完全ベータ関数 I_x(a,b)（Lanczos の lnΓ と連分数） */
+  ibeta(x, a, b) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const lg = (z) => {
+      const c = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5];
+      let y = z, tmp = z + 5.5; tmp -= (z + 0.5) * Math.log(tmp);
+      let ser = 1.000000000190015; for (const cc of c) ser += cc / ++y;
+      return -tmp + Math.log((2.5066282746310005 * ser) / z);
+    };
+    const bt = Math.exp(lg(a + b) - lg(a) - lg(b) + a * Math.log(x) + b * Math.log(1 - x));
+    const cf = (x, a, b) => {
+      const FP = 1e-30, qab = a + b, qap = a + 1, qam = a - 1;
+      let c = 1, d = 1 - (qab * x) / qap;
+      if (Math.abs(d) < FP) d = FP; d = 1 / d; let h = d;
+      for (let k = 1; k <= 300; k++) {
+        const k2 = 2 * k;
+        let aa = (k * (b - k) * x) / ((qam + k2) * (a + k2));
+        d = 1 + aa * d; if (Math.abs(d) < FP) d = FP; c = 1 + aa / c; if (Math.abs(c) < FP) c = FP; d = 1 / d; h *= d * c;
+        aa = (-(a + k) * (qab + k) * x) / ((a + k2) * (qap + k2));
+        d = 1 + aa * d; if (Math.abs(d) < FP) d = FP; c = 1 + aa / c; if (Math.abs(c) < FP) c = FP; d = 1 / d;
+        const del = d * c; h *= del; if (Math.abs(del - 1) < 3e-12) break;
+      }
+      return h;
+    };
+    return x < (a + 1) / (a + b + 2) ? (bt * cf(x, a, b)) / a : 1 - (bt * cf(1 - x, b, a)) / b;
+  },
+  /** 標準正規分布の累積（Abramowitz–Stegun 7.1.26、誤差 1.5e-7） */
+  phi(z) {
+    if (z === Infinity) return 1;
+    if (z === -Infinity) return 0;
+    const x = Math.abs(z) / Math.SQRT2, t = 1 / (1 + 0.3275911 * x);
+    const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
+  },
+  /** 当たるまでの回転（ゲーム）数の分位点：確率 q で当たる回数 k 以内に当たる、最小の k（上限 cap） */
+  geoQuantile(p, q, cap) {
+    const k = Math.ceil(Math.log(1 - q) / Math.log(1 - 1 / p));
+    return cap === undefined ? k : Math.min(k, cap);
+  },
+  /** パチンコの軍資金：初当たりまでの現金投資の50/90/95%点と、軍資金 bank 円で初当たり前に尽きる確率 */
+  pachiBank(P, R, bank) {
+    const qs = [0.5, 0.9, 0.95].map((q) => ({ q, yen: Calc.geoQuantile(P, q) * (1000 / R) }));
+    const spins = Number.isFinite(bank) && bank > 0 ? (bank / 1000) * R : null;
+    return { qs, bust: spins === null ? null : Math.pow(1 - 1 / P, spins) };
+  },
+  /** パチスロの軍資金：残り n ゲームのうちに当たるまでの現金投資の50/90%点（天井で頭打ち）、最大投資、軍資金で天井まで届かない確率 */
+  slotBank(p, n, c, bank, lendC, zen) {
+    const z = zen > 0 ? zen : 0; // 当選後の前兆ゲーム数（当たりが始まるまでのぶんも買う必要がある）
+    const u = 50 / c, yenG = u * Calc.coinYen(lendC);
+    const qs = [0.5, 0.9].map((q) => ({ q, yen: (Calc.geoQuantile(p, q, n) + z) * yenG }));
+    const afford = Number.isFinite(bank) && bank > 0 ? Math.floor(bank / yenG) : null;
+    // 届かない：k ゲーム目に当選して k＋前兆 が軍資金のゲーム数を超える確率
+    const a = afford === null ? null : afford - z;
+    return { qs, max: (n + z) * yenG, afford, short: afford === null ? null : a >= n ? 0 : a <= 0 ? 1 : Math.pow(1 - 1 / p, a) };
+  },
+  /** 遊タイム：大当たり後 T 回転（低確率）で J 回の時短。いま s 回転。当たったら（または遊タイムで当たらなければ）やめる前提。
+   *  Y：通常の初当たり1回の平均出玉、Y2：遊タイム中に当たったときの平均出玉、costSpin：1回転の費用（円）、e：1玉の交換価値 */
+  yutime(v) {
+    const { P, T, s, J, Y, Y2, costSpin, e } = v;
+    const q = 1 / P, n = Math.max(0, T - s);
+    const reach = Math.pow(1 - q, n);
+    const games = n === 0 ? 0 : (1 - reach) / q;
+    const pJ = 1 - Math.pow(1 - q, J);
+    const balls = Y * (1 - reach) + reach * pJ * Y2;
+    return { n, reach, games, pJ, evYen: balls * e - games * costSpin };
+  },
+  /** 自分の記録（当たり1回の獲得枚数など）の平均と95%の幅（t分布） */
+  logStats(xs) {
+    const n = xs.length;
+    if (!n) return { n: 0, mean: NaN, sd: NaN, lo: NaN, hi: NaN };
+    const mean = xs.reduce((a, b) => a + b, 0) / n;
+    const sd = n > 1 ? Math.sqrt(xs.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (n - 1)) : NaN;
+    const T = [0, 12.71, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.16, 2.145, 2.131, 2.12, 2.11, 2.101, 2.093, 2.086, 2.08, 2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.048, 2.045, 2.042];
+    const t = n - 1 < T.length ? T[n - 1] : 1.96;
+    const h = n > 1 ? (t * sd) / Math.sqrt(n) : NaN;
+    return { n, mean, sd, lo: mean - h, hi: mean + h };
+  },
+};/*CALCEND*/
+
+const $ = (id) => document.getElementById(id);
+const num = (id) => { const x = parseFloat($(id).value); return Number.isFinite(x) ? x : NaN; };
+const yen = (x) => `${x >= 0 ? '+' : '−'}${Math.round(Math.abs(x)).toLocaleString('ja-JP')}円`;
+const pct = (x) => (x > 0.995 ? '99%以上' : x < 0.005 && x > 0 ? '1%未満' : `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`);
+const man = (x) => (Math.abs(x) >= 10000 ? `${(x / 10000).toFixed(1)}万円` : `${Math.round(x).toLocaleString('ja-JP')}円`);
+const setV = (el, cls, text) => { el.textContent = text; el.className = 'verdict ' + cls; };
+const lastEV = {};
+const verdict = (el, ev, okText, ngText) => { el.textContent = ev >= 0 ? okText : ngText; el.className = 'verdict ' + (ev >= 0 ? 'good' : 'bad'); };
+const bar = (label, p, right, top) => `<div class="bar${top ? ' top' : ''}"><span>${label}</span><span class="track"><i style="width:${Math.max(1, p * 100).toFixed(1)}%"></i></span><span>${right}</span></div>`;
+
+function pachi() {
+  $('p-big').className = 'big'; $('p-gauge').innerHTML = '';
+  lastEV.pachi = NaN; lastEV.pachiSpin = NaN; lastEV.pachiSpins = 0;
+  document.querySelectorAll('#pachi .result dd').forEach((d) => (d.textContent = '—'));
+  const v = { P: num('P'), R: num('R'), Y: num('Y'), lend: 1000 / num('pb'), xch: num('xch'), hold: num('hold') / 100, sph: num('sph'), hours: num('hours') };
+  if ($('R').value === '') {
+    $('p-big').textContent = '下の「2 回転率を測る」で、打ちながら回転数を入れてください。1,000円ぶん打つと最初の数字が出ます。';
+    setV($('p-verdict'), 'warn', '回転率がまだない');
+    // 遊タイム狙いなら、回転率をボーダーちょうどとして遊タイムの見込みを出す（厳しめの資料のボーダーで）
+    if (v.P > 1 && v.Y > 0 && num('xch') > 0 && num('pb') > 0 && num('yT') > 0) {
+      const yS0 = curPY && Math.abs(curPY.Y - v.Y) < 1 && Math.abs(curPY.P - v.P) < 1e-6 ? curPY.Ystrict : v.Y;
+      const b0 = Calc.pachinko({ ...v, Y: yS0, R: 20, hold: v.hold >= 0 && v.hold <= 1 ? v.hold : 0, sph: 200, hours: 1 });
+      const r0 = Calc.pachinko({ ...v, Y: yS0, R: b0.border, hold: v.hold >= 0 && v.hold <= 1 ? v.hold : 0, sph: 200, hours: 1 });
+      const yu = renderYu({ ...v, Y: yS0 }, r0, true);
+      if (yu) { $('p-big').textContent = `遊タイム狙いの見込みは下の「遊タイムのある台」に出しています（${yen(yu.evYen)}）。座ったら回転率も測る。`; setV($('p-verdict'), yu.evYen >= 0 ? 'warn' : 'bad', yu.evYen >= 0 ? '遊タイム狙い：プラスの見込み（回転率はまだ）' : '遊タイム狙い：まだ早い（期待値マイナス）'); }
+    } else $('ymsg').textContent = '遊タイムの数字を入れると、いまの回転数から当たりまで打ったときの期待値が出ます。';
+    return;
+  }
+  if (Object.values(v).some((x) => !Number.isFinite(x)) || v.P <= 1 || v.R <= 0 || v.xch <= 0 || !(num('pb') > 0) || v.hold < 0 || v.hold > 1 || v.Y <= 0) { $('p-big').textContent = '入力を確かめてください（持ち玉の割合は0〜100%）'; $('p-verdict').textContent = ''; return; }
+  if (100 / v.xch > v.lend + 1e-9) { $('p-big').textContent = `交換率が貸し玉より高くなっています（1玉${(100 / v.xch).toFixed(2)}円で交換・${v.lend.toFixed(2)}円で借りる）。1円パチンコなら交換率は100玉以上。`; setV($('p-verdict'), 'warn', '交換率と貸し玉を確かめる'); return; }
+  const r = Calc.pachinko(v);
+  lastEV.pachi = r.evTotal;
+  // 資料のボーダーがばらつく機種は、いちばん厳しい資料のボーダーでも超えているかで判定する（平均出玉を機種の値から変えていないときだけ）
+  const yS = curPY && Math.abs(curPY.Y - v.Y) < 1 && Math.abs(curPY.P - v.P) < 1e-6 && curPY.bMax > curPY.border + 1e-9 ? curPY.Ystrict : null;
+  const rS = yS ? Calc.pachinko({ ...v, Y: yS }) : r;
+  // 測った回転率で、ボーダーを本当に超えているか（測った金額が少ないと言い切れない。1,000円ごとの区切りがあれば実際のムラで見る）
+  const a0 = num('rs0'), a1 = num('rs1'), ry = num('ry'), segs = rSegs();
+  const sS = segs.reduce((a, x) => a + x.s, 0), sM = segs.reduce((a, x) => a + x.m, 0);
+  const ci = segs.length ? Calc.rateCI(sS, sM * 1000, v.lend, rS.border, segs)
+    : Number.isFinite(a0) && Number.isFinite(a1) && ry > 0 && a1 - a0 > 0 ? Calc.rateCI(a1 - a0, ry, v.lend, rS.border) : null;
+  lastEV.pachiSpin = (yS ? rS : r).evSpin; lastEV.pachiSpins = segs.length ? sS : Number.isFinite(a0) && Number.isFinite(a1) && a1 > a0 ? a1 - a0 : 0; lastEV.pachiSeg = segs.length > 0;
+  const more = (y) => (Number.isFinite(y) && y <= 100000 ? `あと${man(Math.ceil(y / 1000) * 1000)}ほど測る` : 'ボーダーぎりぎりで期待値はほぼ0');
+  { const vd = Calc.pachiVerdict({ evNormal: r.evTotal, evStrict: rS.evTotal, strict: !!yS, strictBorder: rS.border, ci, segN: segs.length }); setV($('p-verdict'), vd.cls, vd.text); }
+  $('p-sure').textContent = ci ? `${pct(ci.pAbove)}（95%の幅 ${ci.lo.toFixed(1)}〜${ci.hi.toFixed(1)}回転${segs.length >= 3 ? `・区切り${segs.length}回のムラで計算` : '・ムラはまだ測れていない'}）` : '回転率を測ると出る';
+  const bk = Calc.pachiBank(v.P, v.R, num('bank'));
+  $('p-q').textContent = bk.qs.map((x) => man(x.yen)).join('／');
+  $('p-bust').textContent = bk.bust === null ? '軍資金を入れると出る' : pct(bk.bust);
+  $('p-warn').textContent = bk.bust !== null && bk.bust >= 0.2 && r.evTotal >= 0 ? `軍資金が初当たりまでもたない確率 ${pct(bk.bust)}。尽きても期待値は変わらないが、負けて帰る日が増える。` : '';
+  $('p-why').textContent = !ci ? '' : segs.length >= 3 ? `${pct(ci.pAbove)}は、1,000円ごとの回り方のばらつき（${segs.length}回分）から出した「本当にボーダーを超えている確率」。回数が少ないうちは慎重に出ます。` : '1,000円ごとの区切りが3回たまるまでは「打つ」とは出しません（台の回り方にはムラがあるため）。';
+  const sh = yS ? rS : r; // 資料のボーダーがばらつくときは厳しめの資料で見せる
+  lastEV.pachi = sh.evTotal;
+  $('p-big').className = 'big ' + (sh.evTotal >= 0 ? 'good' : 'bad');
+  $('p-big').innerHTML = `${yen(sh.evTotal)}<small>${v.hours}時間（約${Math.round(r.spins).toLocaleString('ja-JP')}回転）打ったときの平均の収支${yS ? '。資料によってボーダーがちがう機種なので、いちばん厳しい資料で計算' : ''}</small>`;
+  $('p-hour').textContent = yen(sh.evHour);
+  $('p-spin').textContent = `${sh.evSpin >= 0 ? '+' : '−'}${Math.abs(sh.evSpin).toFixed(2)}円`;
+  // いまの回転率とボーダーを1本の棒で（ボーダーの線より右なら打てる側）
+  { const bd = rS.border, max = Math.max(v.R, bd) * 1.25, pc = (x) => Math.max(0, Math.min(100, (x / max) * 100));
+    $('p-gauge').innerHTML = `<div class="row"><span>いまの回転率 <b>${v.R.toFixed(1)}</b></span><span>ボーダー <b>${bd.toFixed(1)}</b></span></div>` +
+      `<div class="track" role="img" aria-label="回転率 ${v.R.toFixed(1)}、ボーダー ${bd.toFixed(1)}"><span class="fill" style="width:${pc(v.R).toFixed(1)}%;background:${v.R >= bd ? 'var(--good)' : 'var(--bad)'}"></span><span class="mark" style="left:${pc(bd).toFixed(1)}%"></span></div>`; }
+  $('p-border').textContent = `${r.border.toFixed(1)}回転${yS ? `（厳しめの資料 ${rS.border.toFixed(1)}）` : ''}（いま ${v.R}）`;
+  $('p-hit').textContent = pct(r.hitInSession);
+  $('p-invest').textContent = `${Math.round(r.avgInvest).toLocaleString('ja-JP')}円`;
+  const pb = num('pb'), base = pb >= 500 ? [100, 112, 120, 132] : [25, 28, 30, 33];
+  $('p-btable').innerHTML = '<tr><th>交換（100円あたり）</th><th>ボーダー</th><th>いまとの差</th></tr>' +
+    base.map((x) => { const b = r.borderOf(0, x); return `<tr><td>${x}玉${Math.abs(x - pb / 10) < 1e-9 ? '（等価）' : ''}</td><td>${b.toFixed(1)}回転</td><td>${(v.R - b >= 0 ? '+' : '')}${(v.R - b).toFixed(1)}</td></tr>`; }).join('');
+  $('p-hamari').innerHTML = r.hamari.map((h) => bar(`${Math.round(h.k * v.P)}回`, h.p, pct(h.p))).join('') + '<p class="note">大当たり確率の1倍・2倍・3倍の回転数を回しても当たらない確率。</p>';
+  renderYu(v, r, false);
+}
+// 遊タイム：いまの回転数から当たりまで打った期待値。assumed＝回転率をまだ測っていないので、ボーダーちょうど（ふだんの期待値0）として計算
+function renderYu(v, r, assumed) {
+  const yT = num('yT'), ys = num('ys'), yJ = num('yJ'), yY2 = num('yY2');
+  if (!(yT > 0 && ys >= 0 && yJ > 0)) { $('ymsg').textContent = '遊タイムの数字を入れると、いまの回転数から当たりまで打ったときの期待値が出ます。'; return null; }
+  // 手で平均出玉を入れたときは、遊タイムこみの数字だと二重に数えるので注意を出す
+  // 機種を選んでいて平均出玉を変えていなければ、資料のボーダー（遊タイムこみ）から遊タイムのぶんを抜いた出玉を使う（二重に数えない）
+  const fromData = curPY && curPY.yutime && Math.abs(curPY.P - v.P) < 1e-6 && (Math.abs(curPY.Y - v.Y) < 1 || Math.abs(curPY.Ystrict - v.Y) < 1);
+  const Yb = fromData ? Calc.yutimeY(v.P, curPY.bMax, yT, yJ) : v.Y;
+  const yv = { P: v.P, T: yT, s: ys, J: yJ, Y: Yb, Y2: yY2 > 0 ? yY2 : Yb, costSpin: r.cost, e: r.e };
+  const yu0 = Calc.yutime(yv), yu = { ...yu0, evYen: yu0.evYen - r.left }; // 1,000円単位で借りた残りの玉の損も引く
+  let st = null;
+  for (let x = 0; x <= yT; x += 10) if (Calc.yutime({ ...yv, s: x }).evYen - r.left >= 0) { st = x; break; }
+  $('ymsg').innerHTML = `${ys > yT ? '<span style="color:var(--bad)">いまの回転数が遊タイムの発動を超えています。数字を確かめてください。</span><br>' : ''}遊タイムまで残り${yu.n}回転・遊タイムに入る確率 ${pct(yu.reach)}<br>当たりまで打った期待値 <span style="color:var(--${yu.evYen >= 0 ? 'good' : 'bad'})">${yen(yu.evYen)}</span>（${st === null ? 'この回転率ではどこから打ってもマイナス' : `${st}回転からプラス`}）${assumed ? '<br>回転率はまだ測っていないので、ボーダーちょうど（ふだんの期待値0）として、遊タイムの分だけを出しています。座ったら回転率を測る。' : ''}${fromData ? '' : '<br>平均出玉を手で入れたときは、遊タイムを除いた数字を入れる（遊タイムこみの数字だと二重に数えて高く出る）。'}`;
+  return yu;
+}
+
+function slot() {
+  lastEV.slot = NaN;
+  $('s-big').className = 'big'; $('s-gauge').innerHTML = '';
+  document.querySelectorAll('#slot .result dd').forEach((d) => (d.textContent = '—'));
+  $('s-chart').innerHTML = ''; $('s-within').innerHTML = ''; $('s-why').textContent = ''; $('s-warn').textContent = '';
+  const m0 = slotMachine();
+  if (m0 && m0.ceilingG == null) { $('s-big').textContent = '天井のない機種：設定推測のタブで使う'; $('s-verdict').textContent = ''; return; }
+  if (!(num('W0') >= 0)) { $('s-big').textContent = '当たり1回の平均獲得を入れてください（記録の平均か、自分で確かめた数字）'; setV($('s-verdict'), 'warn', '平均獲得がないと期待値は出せない'); return; }
+  const w1Blank = !(num('W1') >= 0);
+  const v = { p: num('p'), G: num('G'), g: num('g'), W0: num('W0'), W1: w1Blank ? num('W0') : num('W1'), c: num('c'), xch: num('sxch'), hold: num('shold') / 100, lendC: num('slend'), zen: num('zen') || 0 };
+  if (Object.values(v).some((x) => !Number.isFinite(x)) || v.p <= 1 || v.c <= 0 || v.xch <= 0 || v.G <= 0 || v.lendC <= 0 || v.hold < 0 || v.hold > 1 || v.zen < 0 || v.g < 0) { $('s-big').textContent = '入力を確かめてください（持ちメダルの割合は0〜100%）'; $('s-verdict').textContent = ''; return; }
+  if (100 / v.xch > 1000 / v.lendC + 1e-9) { $('s-big').textContent = '交換率が貸しメダルより高くなっています。交換率と貸しメダルの枚数を確かめてください。'; setV($('s-verdict'), 'warn', '交換率と貸しメダルを確かめる'); return; }
+  // 朝一で設定変更：天井が抽選で決まる機種（ミリオンゴッド）は混ぜて計算
+  const sm0 = slotMachine(), mix = sm0 && $('sreset').checked && sm0.ceilingResetMix ? sm0.ceilingResetMix : null;
+  if (mix) v.G = Math.max(...mix.map((c) => c.G));
+  const r = mix ? Calc.slotMix(v, mix) : Calc.slot(v);
+  lastEV.slot = r.evYen;
+  const m = slotMachine(), gs = gainStats();
+  const unsure = !(m && m.avgGain) && gs.norm.n < 10; // 平均獲得が資料にない（全機種そう）か手で入れた台：記録が10件たまるまでは不確か
+  // 6. 軍資金で天井まで届かないなら、足りなくなったところでやめる期待値で判定する
+  const sb = Calc.slotBank(v.p, r.n, v.c, num('sbank'), v.lendC, v.zen);
+  const evStop = sb.short ? Calc.slot({ ...v, G: v.g + Math.max(0, sb.afford - v.zen), W1: 0 }).evYen : null;
+  const noZen = !(v.zen > 0) && !(m && m.type === 'ノーマル');
+  let lowEV = null;
+  if (gs.norm.n >= 2) {
+    const one = (w) => (mix ? Calc.slotMix({ ...v, W0: w }, mix) : Calc.slot({ ...v, W0: w })).evYen;
+    const lo = one(gs.norm.lo), hi = one(gs.norm.hi);
+    lowEV = lo;
+    $('s-range').textContent = `${yen(lo)} 〜 ${yen(hi)}`;
+  } else $('s-range').textContent = '獲得枚数を2件記録すると出る';
+  // 当たり1回の枚数が、機種の機械割から見て多すぎないか（設定1が100%未満なら、0Gから打ってプラスにはならない）
+  const gIsG = m && (m.ceilingUnit || 'G') === 'G', gN = m ? (gIsG ? m.ceilingG : m.ceilingGApprox) : null;
+  const gainMax = m && gN > 0 && m.payout ? Calc.gainCheck({ ...v, G: gN }, m.payout[0]) : null;
+  { const vd = Calc.slotVerdict({ overCeil: v.g > v.G, ev: r.evYen, evStop, gainMax, payout1: m && m.payout && m.payout[0], noZen, approxUnit: m && m.ceilingUnit && m.ceilingUnit !== 'G' ? m.ceilingUnit : null, w1Blank, unsure, lowEV }); setV($('s-verdict'), vd.cls, vd.text); }
+  $('s-warn').textContent = v.g > v.G ? 'いまのゲーム数が天井を超えています。天井かゲーム数の数字を確かめてください。' : '';
+  $('s-q').textContent = sb.qs.map((x) => man(x.yen)).join('／');
+  $('s-short').textContent = sb.short === null ? '軍資金を入れると出る' : pct(sb.short);
+  $('s-why').textContent = sb.short ? `軍資金は${sb.afford}G分（天井まで残り${r.n}G${v.zen ? `＋前兆${v.zen}G` : ''}）。足りなくなったところでやめると、期待値は ${yen(Calc.slot({ ...v, G: v.g + Math.max(0, sb.afford - v.zen), W1: 0 }).evYen)}（天井まで打てる前提の期待値は成り立たない）。` : '';
+  $('s-big').className = 'big ' + (r.evYen >= 0 ? 'good' : 'bad');
+  { const pc = Math.max(0, Math.min(100, (v.g / v.G) * 100));
+    $('s-gauge').innerHTML = `<div class="row"><span>いま <b>${v.g}</b>G</span><span>天井 <b>${v.G}</b>G（あと${Math.max(0, v.G - v.g)}G）</span></div>` +
+      `<div class="track" role="img" aria-label="天井まで${pc.toFixed(0)}%"><span class="fill" style="width:${pc.toFixed(1)}%"></span></div>`; }
+  $('s-big').innerHTML = `${yen(r.evYen)}<small>当たるまで打ったときの平均の収支${w1Blank ? '（天井時の獲得は空欄なので平均獲得と同じとして計算）' : ''}</small>`;
+  $('s-coins').textContent = `${r.evCoins >= 0 ? '+' : '−'}${Math.round(Math.abs(r.evCoins))}枚`;
+  $('s-reach').textContent = pct(r.reach);
+  $('s-games').textContent = `${Math.round(r.games)}G（残り${mix ? `${r.nMin}〜${r.n}G（天井は抽選）` : `${r.n}G`}${v.zen ? `・前兆${v.zen}Gこみ` : ''}）`;
+  $('s-max').textContent = `${Math.round(r.maxInvest).toLocaleString('ja-JP')}円`;
+  const cv = Calc.slotCurve(mix ? { ...v, ceils: mix } : v);
+  $('s-start').textContent = cv.start === null ? 'この条件ではプラスにならない' : `${cv.start}Gから`;
+  // ゲーム数ごとの期待値の線グラフ
+  const W = 320, H = 150, L = 46, B = 22, T = 8;
+  const evs = cv.pts.map((p) => p.ev), lo = Math.min(0, ...evs), hi = Math.max(0, ...evs);
+  const x = (g) => L + (g / v.G) * (W - L - 8), y = (e) => T + (1 - (e - lo) / (hi - lo || 1)) * (H - T - B);
+  const path = cv.pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.g).toFixed(1)},${y(p.ev).toFixed(1)}`).join('');
+  const tick = (e) => `<text x="${L - 6}" y="${y(e) + 4}" text-anchor="end">${Math.round(e / 1000)}千</text>`;
+  $('s-chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="いまのゲーム数ごとの期待値">
+    <line x1="${L}" x2="${W - 8}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)" stroke-width="1.5"/>
+    ${tick(lo)}${tick(0)}${tick(hi)}
+    <path d="${path}" fill="none" stroke="var(--brass)" stroke-width="2.5"/>
+    <circle cx="${x(Math.min(v.g, v.G))}" cy="${y(r.evYen)}" r="5" fill="var(--steel)"/>
+    <text x="${L}" y="${H - 6}">0G</text><text x="${W - 8}" y="${H - 6}" text-anchor="end">${v.G}G（天井）</text></svg>
+    <p class="chart-note">オレンジの線がゲーム数ごとの期待値、黒い点がいまの台。0の線より上ならプラス。</p>`;
+  $('s-within').innerHTML = r.within.map((w) => bar(`${w.k}G`, w.p, pct(w.p))).join('');
+}
+
+const SETTINGS = [1, 2, 3, 4, 5, 6];
+const defD = { a: [399, 386, 372, 345, 323, 300], b: [8, 7.9, 7.8, 7.6, 7.5, 7.3], c: ['', '', '', '', '', ''], r: [97, 98, 99.5, 101.1, 103.3, 105.5], p: [50, 20, 15, 7, 5, 3] };
+const SETCOLS = [['ka', 'a', '要素1'], ['kb', 'b', '要素2'], ['kc', 'c', '要素3'], ['kr', 'r', '割%'], ['kp', 'p', '配分']];
+function buildSetTable() {
+  $('k-table').innerHTML = '<tr><th>設定</th>' + SETCOLS.map((c) => `<th>${c[2]}</th>`).join('') + '</tr>' +
+    SETTINGS.map((s, i) => `<tr><td>${s}</td>${SETCOLS.map((c) => `<td><input id="${c[0]}${i}" type="number" inputmode="decimal" step="any" value="${defD[c[1]][i]}" aria-label="設定${s}の${c[2]}"></td>`).join('')}</tr>`).join('');
+}
+function setting() {
+  const N = num('kN');
+  const els = [];
+  [['ka', 'k1', 'k1n'], ['kb', 'k2', 'k2n'], ['kc', 'k3', 'k3n']].forEach(([col, k, nm]) => {
+    if ($(k).value === '' || !Number.isFinite(num(k))) return;
+    const d = SETTINGS.map((_, i) => (num(col + i) > 1 ? num(col + i) : null));
+    if (d.filter((x) => x).length >= 2) els.push({ k: num(k), N, d, name: $(nm).value || nm });
+  });
+  const fail = (msg) => { $('k-bars').innerHTML = ''; $('k-verdict').textContent = ''; $('k-ev').className = 'big'; $('k-ev').textContent = msg; $('k-high').textContent = '—'; $('k-warn').textContent = ''; lastEV.set = NaN; };
+  if (!Number.isFinite(N) || N <= 0 || !els.length) return fail('機種を選んで、台の上のカウンターの「通常時のゲーム数」と「BIG・REGの回数」を入れると出ます。');
+  if (els.some((e) => e.k < 0 || e.k > N)) return fail('回数が総ゲーム数より多いか、マイナスになっています。');
+  const prior = SETTINGS.map((_, i) => (num('kp' + i) >= 0 ? num('kp' + i) : 0));
+  if (prior.every((x) => !(x > 0))) return fail('店の配分を1つ以上入れてください。');
+  const post = Calc.setting(els, prior, isMulti() && els.every((e) => ['BIG', 'REG', 'ぶどう'].includes(e.name)));
+  if (post.every((x) => x === 0)) return fail('どの設定も計算できません（確率の空欄・配分0を確かめて）。');
+  const out = SETTINGS.filter((_, i) => prior[i] > 0 && els.some((e) => !e.d[i]));
+  const best = post.indexOf(Math.max(...post)), high = post[3] + post[4] + post[5], sure = post[best] >= 0.5;
+  $('k-high').textContent = pct(high);
+  const pay = SETTINGS.map((_, i) => (num('kr' + i) > 0 ? num('kr' + i) : null));
+  const kh = (num('khold') || 0) / 100;
+  if (kh < 0 || kh > 1) return fail('持ちメダルの割合は0〜100%で入れてください。');
+  if (100 / num('kxch') > 1000 / num('klend') + 1e-9) return fail('交換率が貸しメダルより高くなっています。交換率と貸しメダルを確かめてください。');
+  // 現金で打つときは「借りたメダルも最後は交換価値でしか戻らない」分を、あと打つ時間・コイン持ち・設定ごとの当たり確率から正確に出す
+  // 当たり確率は表から（BIG・REGを分けていれば合算に直す）。AT機（1回の獲得がばらつく）かどうかは選んだ機種の種類、手で入れたなら要素1の名前で
+  const mSel = MACHINES.slot.filter((x) => x.kind !== 'pachinko' && Array.isArray(x.pBySetting))[$('km').value];
+  const dArr = SETTINGS.map((_, i) => (isMulti() && num('ka' + i) > 1 && num('kb' + i) > 1 ? 1 / (1 / num('ka' + i) + 1 / num('kb' + i)) : num('ka' + i) > 1 ? num('ka' + i) : null));
+  const spread = mSel ? mSel.type !== 'ノーマル' : $('k1n').value === '初当たり';
+  const hrs = num('khours'), cc = num('kcoin'), gph = num('kgph');
+  if (gph > 1200) return fail('1時間に回すゲーム数は1,200Gまでで入れてください（打ち間違いで計算が重くならないように）。');
+  // 事後確率1%未満の設定は重い計算を省く（平均からは外さず、近い値で残す）
+  const opt = kh < 1 && hrs > 0 && cc > 0 ? { hours: Math.min(hrs, 8), d: dArr, c: cc, spread, skip: post.map((x) => x < 0.01) } : null;
+  const ev = Calc.settingEV(post, pay, gph, num('kxch'), kh, num('klend'), opt ? { ...opt, cacheOnly: true } : null);
+  // 現金の補正が未計算なら、近い値を先に出し、入力が止まってから正確に計算して出し直す
+  clearTimeout(kTimer);
+  if (ev.pending) kTimer = setTimeout(() => { Calc.settingEV(post, pay, gph, num('kxch'), kh, num('klend'), opt); setting(); }, 350);
+  lastEV.set = ev.evHour;
+  const okEV = Number.isFinite(ev.evHour) && num('kgph') > 0 && num('kxch') > 0;
+  $('k-ev').className = 'big' + (okEV && !ev.pending ? (ev.evHour >= 0 ? ' good' : ' bad') : '');
+  $('k-ev').innerHTML = okEV ? (ev.pending ? '計算中…' : `${yen(ev.evHour)}<small>このまま${Math.min(num('khours') || 3, 8)}時間打ち続けたときの、1時間あたりの平均の収支</small>`) : '設定ごとの機械割を入れると出ます';
+  const head = sure ? `設定${best + 1}の可能性が高い（${pct(post[best])}）` : 'まだ設定は判断できない';
+  { const vd = Calc.setVerdict({ okEV, pending: ev.pending, missing: ev.missing, evHour: ev.evHour, sure, head, high }); setV($('k-verdict'), vd.cls, vd.text); }
+  $('k-warn').textContent = (out.length ? `設定${out.join('・')}は解析値が空なので外して計算した。` : '') + (kh < 1 && !opt ? '現金で打つ分は、あと打つ時間とコイン持ちを入れると正確になる（いまは高めに出る）。' : '');
+  $('k-bars').innerHTML = post.map((p, i) => bar(`設定${i + 1}`, p, pct(p), i === best)).join('') +
+    `<p class="note">${els.map((e) => `${esc(e.name)}：${e.k}回／${N}G（実測 1/${e.k ? (N / e.k).toFixed(1) : '—'}）`).join('　')}。店の配分（${prior.join('：')}）を前提にした確率。</p>`;
+}
+
+function shopSummary() {
+  const pb = num('pb'), h = num('hold');
+  $('p-shop-sum').textContent = `${pb >= 500 ? '1円' : '4円'}・${num('xch') || '—'}玉交換・${h > 0 ? `出玉${h}%` : '現金'}・${num('hours') || '—'}時間`;
+  $('s-shop-sum').textContent = `${num('slend') || '—'}枚貸し・${num('sxch') || '—'}枚交換${num('sbank') > 0 ? `・軍資金${man(num('sbank'))}` : ''}`;
+  $('k-shop-sum').textContent = `持ちメダル${num('khold') >= 0 ? num('khold') : '—'}%・あと${num('khours') || '—'}時間`;
+}
+// ===== 台選び =====
+const cstore = { get() { try { return JSON.parse(localStorage.getItem('ps-cands') || '[]'); } catch (e) { return []; } }, set(o) { try { localStorage.setItem('ps-cands', JSON.stringify(o)); } catch (e) {} } };
+const mdef = { get() { try { return JSON.parse(localStorage.getItem('ps-mdef') || '{}'); } catch (e) { return {}; } }, set(o) { try { localStorage.setItem('ps-mdef', JSON.stringify(o)); } catch (e) {} } };
+let cKind = 'ceil';
+const KIND_NAME = { ceil: '天井', set: '設定', yu: '遊タイム' };
+const KIND_NOTE = {
+  ceil: 'カウンターの「いまのゲーム数」で比べる。当たり1回で増える枚数と前兆は資料にないので自分で入れる（その機種の記録があれば入ります）。',
+  set: '前の人が打ったぶんの「今日のゲーム数」と「BIG・REGの回数」で設定を見込む。回数が多い台ほど見込みがはっきりします。',
+  yu: '大当たり後の回転数で比べる。遊タイムの数字を資料で確かめた機種だけ出ます。',
+};
+function cMachines(k) {
+  if (k === 'yu') return [...MACHINES.pachinko, ...MACHINES.slot.filter((m) => m.kind === 'pachinko')].filter((m) => m.yutime);
+  const sl = MACHINES.slot.filter((m) => m.kind !== 'pachinko');
+  return k === 'ceil' ? sl.filter((m) => m.ceilingG != null) : sl.filter((m) => Array.isArray(m.pBySetting) && Array.isArray(m.payout));
+}
+const cFind = (k, name) => cMachines(k).find((m) => m.name === name);
+function cCtx() {
+  const kp = SETTINGS.map((_, i) => (num('kp' + i) >= 0 ? num('kp' + i) : 0));
+  return {
+    // 座る前の台は現金で打ち始めるので、持ちメダル・持ち玉は0%で比べる
+    slot: { xch: num('sxch') || 5.6, lendC: num('slend') || 50, hold: 0, gph: Math.min(num('kgph') || 700, 1200) },
+    set: { gph: Math.min(num('kgph') || 700, 1200), hours: num('khours') > 0 ? num('khours') : 3, xch: num('kxch') || 5.6, lendC: num('klend') || 50, hold: 0, prior: kp.some((x) => x > 0) ? kp : [50, 20, 15, 7, 5, 3], coin: num('kcoin') },
+    pachi: { lend: 1000 / (num('pb') || 250), xch: num('xch') || 28, hold: 0, sph: num('sph') || 200 },
+  };
+}
+function cForm() {
+  document.querySelectorAll('#c-kind button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.k === cKind)));
+  $('c-kind-note').textContent = KIND_NOTE[cKind];
+  const cur = $('c-m').value, ms = cMachines(cKind);
+  $('c-m').innerHTML = ms.map((m) => `<option value="${esc(m.name)}">${esc(m.name)}${mark(m)}</option>`).join('');
+  if (ms.some((m) => m.name === cur)) $('c-m').value = cur;
+  cMachineChanged();
+}
+function cMachineChanged() {
+  const m = cFind(cKind, $('c-m').value);
+  const at = m && cKind === 'set' && !(m.type === 'ノーマル');
+  document.querySelectorAll('#pick .cf').forEach((el) => { el.hidden = el.dataset.k !== cKind || (el.dataset.bonus && at) || (el.dataset.at && !at); });
+  $('c-reset-box').hidden = cKind !== 'ceil' || !m || !(m.ceilingResetG || m.ceilingResetMix || m.ceilingResetGApprox);
+  if (cKind === 'ceil' && m) {
+    // 当たりの枚数：その機種の記録の平均（なければ前に入れた値）
+    const all = glog.get()[m.name] || [], xs = all.filter((x) => !x.c).map((x) => x.w), d = mdef.get()[m.name] || {};
+    const st = Calc.logStats(xs);
+    $('c-w0').value = st.n ? Math.round(st.mean) : d.W0 ?? '';
+    $('c-zen').value = m.zenchoG > 0 ? m.zenchoG : d.zen ?? '';
+  }
+}
+function cRead() {
+  const m = cFind(cKind, $('c-m').value), v = (id) => ($(id).value === '' ? undefined : num(id));
+  const c = { id: Date.now(), kind: cKind, name: m ? m.name : '', no: $('c-no').value.trim() };
+  if (cKind === 'ceil') {
+    Object.assign(c, { g: v('c-g'), W0: v('c-w0'), zen: v('c-zen'), reset: $('c-reset').checked && !$('c-reset-box').hidden });
+    const xs = ((glog.get()[c.name] || []).filter((x) => !x.c));
+    c.W0sure = xs.length >= 10 && Math.abs(Calc.logStats(xs.map((x) => x.w)).mean - c.W0) < 1;
+    const ce = (glog.get()[c.name] || []).filter((x) => x.c).map((x) => x.w);
+    if (ce.length) c.W1 = Math.round(Calc.logStats(ce).mean);
+  }
+  if (cKind === 'set') Object.assign(c, { n: v('c-n'), bb: v('c-bb'), rb: v('c-rb'), k1: v('c-k1') });
+  if (cKind === 'yu') Object.assign(c, { s: v('c-s'), R: v('c-r') });
+  return { c, m };
+}
+$('c-kind').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; cKind = b.dataset.k; cForm(); });
+$('c-m').addEventListener('change', cMachineChanged);
+$('c-add').addEventListener('click', () => {
+  const { c, m } = cRead();
+  const res = Calc.candidate(c, m, cCtx());
+  if (!res.ok) { $('c-msg').textContent = res.why + '。'; return; }
+  const list = cstore.get(); list.push(c); cstore.set(list);
+  if (c.kind === 'ceil') { const d = mdef.get(); d[c.name] = { W0: c.W0, zen: c.zen }; mdef.set(d); }
+  $('c-msg').textContent = `${c.no ? c.no + '番台 ' : ''}${c.name} を入れました（${Calc.fmt.yen(res.ev)}）。次の台を入れると並び替わります。`;
+  ['c-no', 'c-g', 'c-n', 'c-bb', 'c-rb', 'c-k1', 'c-s', 'c-r'].forEach((id) => ($(id).value = ''));
+  $('c-reset').checked = false;
+  renderCands();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+$('c-clear').addEventListener('click', () => { cstore.set([]); renderCands(); $('c-msg').textContent = '候補を全部消しました。'; });
+// 入れてからの時間（データカウンターの数字は時間とともに変わる）
+function age(id) {
+  const min = Math.floor((Date.now() - id) / 60000);
+  if (min < 1) return '';
+  return `<div class="c-detail"${min >= 60 ? ' style="color:var(--warn)"' : ''}>${min < 60 ? `${min}分前に入力` : `${Math.floor(min / 60)}時間${min % 60}分前に入力（いまの数字に入れ直す）`}</div>`;
+}
+function renderCands() {
+  if (tab !== 'pick') return; // 開いているときだけ並べ直す（重い計算をほかのタブの入力で走らせない）
+  const ctx = cCtx();
+  const list = cstore.get().map((c) => ({ c, res: Calc.candidate(c, cFind(c.kind, c.name), ctx) }));
+  const ranked = Calc.rankCandidates(list);
+  $('c-empty').hidden = ranked.length > 0;
+  $('c-list').innerHTML = ranked.map(({ c, res }, i) => {
+    const title = `${c.no ? esc(c.no) + '番台　' : ''}${esc(c.name)}`;
+    const cls = res.ok ? res.cls : 'na';
+    return `<li class="cand ${cls}${i === 0 && res.ok && res.ev >= 0 && res.cls !== 'bad' && !res.suspect ? ' first' : ''}">
+      <div class="c-head"><span class="c-rank">${i + 1}</span><span class="c-name">${title}</span><span class="c-kind">${KIND_NAME[c.kind]}</span></div>
+      <div class="c-ev">${res.ok ? `${Calc.fmt.yen(res.ev)}<small>${res.what}・約${res.hours >= 1 ? `${res.hours.toFixed(1)}時間` : `${Math.max(1, Math.round(res.hours * 60))}分`}・時給 ${Calc.fmt.yen(res.ev / Math.max(res.hours, 1 / 6))}</small>` : esc(res.why)}</div>
+      ${res.ok ? `<div class="c-why">${esc(res.text)}</div><div class="c-detail">${esc(res.detail)}</div>` : ''}
+      ${age(c.id)}
+      <div class="c-acts"><button type="button" class="go" data-cgo="${c.id}">この台で計算</button><button type="button" data-cdel="${c.id}">消す</button></div>
+    </li>`;
+  }).join('');
+}
+$('c-list').addEventListener('click', (ev) => {
+  const del = ev.target.closest('[data-cdel]'), go = ev.target.closest('[data-cgo]');
+  if (del) { cstore.set(cstore.get().filter((c) => String(c.id) !== del.dataset.cdel)); renderCands(); return; }
+  if (!go) return;
+  const c = cstore.get().find((x) => String(x.id) === go.dataset.cgo);
+  if (!c) return;
+  const pickOpt = (sel, name) => { const o = [...$(sel).options].find((x) => x.textContent.startsWith(name)); if (o) { $(sel).value = o.value; $(sel).onchange(); } };
+  if (c.kind === 'ceil') {
+    showTab('slot'); pickOpt('sm', c.name);
+    $('sreset').checked = !!c.reset; $('sreset').dispatchEvent(new Event('change'));
+    $('g').value = c.g; if (c.W0 >= 0) $('W0').value = c.W0; if (c.W1 >= 0) $('W1').value = c.W1; if (c.zen >= 0) $('zen').value = c.zen;
+  } else if (c.kind === 'set') {
+    showTab('set'); pickOpt('km', c.name);
+    $('kN').value = c.n; $('khold').value = 0; // 台選びと同じく現金で打ち始める前提
+    if (c.k1 >= 0 && !(c.bb >= 0)) { document.querySelector('#set .memo').open = true; $('k1').value = c.k1; }
+    else { $('kbb').value = c.bb ?? ''; $('krb').value = c.rb ?? ''; }
+  } else {
+    showTab('pachi'); pickOpt('pm', c.name);
+    rlogSet([]); $('rs0').value = ''; $('rs1').value = ''; $('ry').value = 0; $('R').value = c.R > 0 ? c.R : ''; // 前の台の測定を残さない
+    $('ys').value = c.s; $('yu').open = true;
+  }
+  renderAll();
+  window.scrollTo({ top: 0 });
+});
+
+let renderAll = function () { pachi(); slot(); setting(); renderJournal(); shopSummary(); renderCands(); };
+
+// タブ
+let tab = 'pachi';
+function showTab(t) {
+  tab = t;
+  document.querySelectorAll('.tabpage').forEach((s) => (s.hidden = s.id !== t));
+  $('presets-panel').hidden = t === 'log' || t === 'ens' || t === 'pick';
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+  try { localStorage.setItem('ps-tab', t); } catch (e) {}
+  refreshList();
+  if (t === 'pick') renderCands();
+}
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+// 機種ごとの保存（タブごと）
+const fields = { pick: [], pachi: ['P', 'R', 'Y', 'pb', 'xch', 'hold', 'sph', 'hours', 'bank', 'yT', 'ys', 'yJ', 'yY2'], slot: ['g', 'G', 'p', 'W0', 'W1', 'c', 'zen', 'slend', 'sxch', 'shold', 'sbank'], ens: [], set: ['kN', 'kbb', 'krb', 'k1n', 'k1', 'k2n', 'k2', 'k3n', 'k3', 'kgph', 'khours', 'kcoin', 'kxch', 'khold', 'klend', ...SETTINGS.flatMap((_, i) => SETCOLS.map((c) => c[0] + i))], log: [] };
+const store = { get() { try { return JSON.parse(localStorage.getItem('ps-presets') || '{}'); } catch (e) { return {}; } }, set(o) { try { localStorage.setItem('ps-presets', JSON.stringify(o)); return true; } catch (e) { return false; } } };
+function refreshList() {
+  const all = store.get()[tab] || {};
+  const names = Object.keys(all);
+  $('plist').innerHTML = names.length ? names.map((n) => `<option>${n.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</option>`).join('') : '<option value="">（まだ保存なし）</option>';
+}
+$('psave').addEventListener('click', () => {
+  const name = $('pname').value.trim();
+  if (!name) { $('pmsg').textContent = '機種名を入れてから保存してください。'; return; }
+  const all = store.get();
+  all[tab] = all[tab] || {};
+  all[tab][name] = Object.fromEntries(fields[tab].map((f) => [f, $(f).value]));
+  $('pmsg').textContent = store.set(all) ? `「${name}」を保存しました。` : 'このブラウザでは保存できません（プライベートモードなど）。';
+  refreshList();
+});
+$('pload').addEventListener('click', () => {
+  const o = (store.get()[tab] || {})[$('plist').value];
+  if (!o) return;
+  Object.entries(o).forEach(([f, val]) => { if ((fields[tab] || []).includes(f) && $(f)) $(f).value = val; });
+  if (o.lend && !o.pb) $('pb').value = Number(o.lend) === 1 ? 1000 : 250; // 以前の保存（貸し玉の円）
+  $('pname').value = $('plist').value;
+  $('pmsg').textContent = `「${$('plist').value}」を読みました。`;
+  renderAll();
+});
+$('pdel').addEventListener('click', () => {
+  const all = store.get();
+  const n = $('plist').value;
+  if (!all[tab] || !all[tab][n]) return;
+  delete all[tab][n];
+  store.set(all);
+  $('pmsg').textContent = `「${n}」を消しました。`;
+  refreshList();
+});
+
+// 機種データ（data/*.json を build.py が埋め込む。数値は2つ以上の資料で照合したもの。食い違い・1資料だけのものは注記つき）
+const MACHINES = /*MACHINES*/{"pachinko": [{"rank": 1, "name": "新世紀エヴァンゲリオン〜未来への咆哮〜", "maker": "ビスティ", "released": "2021-12-20", "type": "ミドル(VST)", "P": 319.7, "Ptotal": null, "borderEquiv": 17.5, "borderBySource": {"pachi7(実獲得・増減なし)": 17.5, "nana-press(65%・表記)": 17.1}, "avgPayout": null, "verified": true, "conflict": false, "note": "確率は2サイトとも1/319.7。ボーダー差0.4(算出条件差)。 ／2026-10-25監査：変更不要。P=1/319.7を2資料で確認。ボーダー差0.4は前提差。遊タイム非搭載(時短100は3R通常後)。", "sources": ["https://pachiseven.jp/machines/6414", "https://nana-press.com/kaiseki/machine/252/"], "avgPayoutPer": null}, {"rank": 2, "name": "PA大海物語5 Withアグネス・ラム", "maker": "三洋物産", "released": "2023-07-03", "type": "甘デジ", "P": 99.9, "Ptotal": null, "borderEquiv": 16.8, "borderBySource": {"pachi7(実獲得・電サポ増減なし)": 16.8, "nana-press(表記)": 15.3, "p-town(電サポ-10%・10h)": 18.3, "chonborista(p-town引用)": 18.3}, "avgPayout": null, "verified": false, "conflict": true, "note": "p-townは電サポ-10%等の別前提で18.3。 ／2026-10-25監査：遊タイム(低確率299回→時短379回)を追加。資料差15.3〜18.3で、16.8を同じ前提の2資料で確認できない→verified:false。nana 15.3を追加。p-townの初当り期待出玉1,298玉は遊タイム込みでP=1/99.9と整合しない(計算すると19.2)ため不採用。", "sources": ["https://pachiseven.jp/machines/6741", "https://p-town.dmm.com/machines/4358", "https://nana-press.com/kaiseki/machine/567/", "https://chonborista.com/?p=187258"], "avgPayoutPer": null, "yutime": {"T": 299, "J": 379}}, {"rank": 3, "name": "e東京喰種", "maker": "ビスティ", "released": "2025-04-21", "type": "ミドル(LT/一種二種)", "P": 399.9, "Ptotal": 199.9, "borderEquiv": 16.7, "borderBySource": {"pachi7_4h": 16.7, "1geki_65pct_140R": 16.8, "chonborista(p-town引用・電サポ-5%・10h)": 16.7}, "avgPayout": 3000, "verified": true, "conflict": false, "note": "P=図柄揃い、Ptotal=合算。avgPayoutは単一サイト(ちょんぼりすた)の初当たり期待出玉。 ／2026-10-25監査：avgPayoutは合算1/199.9あたり(図柄揃い1/399.9あたりではない)。250×199.9÷2998=16.7=ボーダーで整合。pachi7も初当り実質3,000個(払出3,210)で1/199.9あたり。2998(chonborista=p-town値)でも3000でも可。avgPayoutPer=Ptotalを明記すること。", "sources": ["https://pachiseven.jp/machines/7159", "https://1geki.jp/pachinko/e_tokyoghoul/11/", "https://chonborista.com/?p=230670", "https://1geki.jp/pachinko/e_tokyoghoul/"], "avgPayoutPer": "Ptotal"}, {"rank": 4, "name": "e新世紀エヴァンゲリオン〜はじまりの記憶〜", "maker": "ビスティ", "released": "2025-12-22", "type": "ミドル(LT)", "P": 399.9, "Ptotal": 349.9, "borderEquiv": 16.7, "borderBySource": {"pachi7_4h": 16.3, "1geki_65pct_140R": 16.8, "nana-press": 16.8, "chonborista(p-town引用・電サポ-5%・10h)": 16.7}, "avgPayout": 5987, "verified": true, "conflict": true, "note": "差0.5(持ち玉比率等の前提差)。 ／2026-10-25監査：borderEquiv 16.3→16.7。4資料中3資料が16.7〜16.8で、pachi7の16.3だけが甘い。平均出玉は資料で基準が違う: p-town 5,987個は図柄揃い1/399.9あたり(250×399.9÷5987=16.7)、pachi7 実質5,410個は合算1/349.9あたり。", "sources": ["https://pachiseven.jp/machines/7261", "https://1geki.jp/pachinko/e_eva17/11/", "https://nana-press.com/kaiseki/machine/1056/", "https://chonborista.com/pachinko/bisty/245551/"], "avgPayoutPer": "P"}, {"rank": 5, "name": "P大海物語5", "maker": "三洋物産", "released": "2023-02-06", "type": "ミドル", "P": 319.6, "Ptotal": null, "borderEquiv": 16.7, "borderBySource": {"pachi7(実獲得・増減なし)": 16.7, "1geki_65pct_140R": 16.7}, "avgPayout": null, "verified": true, "conflict": false, "note": "1gekiの交換率行の並びが崩れており等価16.7は推定。 ／2026-10-25監査：数字は変更不要。1gekiの表には「等価16.7」と行ラベル付きで載っており推定ではない→noteの「推定」を削除。P=1/319.6を2資料で確認。", "sources": ["https://pachiseven.jp/machines/6677", "https://1geki.jp/pachinko/p_oumi5/11/", "https://1geki.jp/pachinko/p_oumi5/"], "avgPayoutPer": null}, {"rank": 6, "name": "Pスーパー海物語IN沖縄6", "maker": "三洋物産", "released": "2025-10-06", "type": "ミドル", "P": 319.6, "Ptotal": null, "borderEquiv": 17.9, "borderBySource": {"pachi7_4h": 17.9, "1geki_65pct_140R": 17.5}, "avgPayout": null, "verified": true, "conflict": false, "note": "差0.4。 ／2026-10-25監査：変更不要。pachi7の初当り実質4,600個は1/319.6で計算すると17.4で同サイトの17.9と合わないため、avgPayoutは入れない。", "sources": ["https://pachiseven.jp/machines/7231", "https://1geki.jp/pachinko/p_spumioki6/11/", "https://1geki.jp/pachinko/p_spumioki6/"], "avgPayoutPer": null}, {"rank": 7, "name": "e Re:ゼロから始める異世界生活 鬼がかり2", "maker": "大都技研", "released": "2026-10-05", "type": "ミドル(RUSH)", "P": 349.9, "Ptotal": null, "borderEquiv": 16.1, "borderBySource": {"pachi7(算定条件付き表・等価)": 16.1, "1geki_65pct_140R": 16.1}, "avgPayout": null, "verified": true, "conflict": false, "note": "発売直後。pachi7表は列の意味が不明瞭で25玉(等価)のみ採用。 ／2026-10-25監査：変更不要。pachi7の表は「1回交換/10時間」の2列(3.57円 18.0/16.9、3.33円 19.3/17.4、3.03円 21.21/18.2)。borders[28]等を埋めるなら列の意味を明記。", "sources": ["https://pachiseven.jp/machines/7467", "https://1geki.jp/pachinko/e_re0_oni2/11/", "https://1geki.jp/pachinko/e_re0_oni2/"], "avgPayoutPer": null}, {"rank": 8, "name": "P大海物語4スペシャル BLACK", "maker": "三洋物産", "released": "2021-05-24", "type": "ライトミドル(ST)", "P": 199.8, "Ptotal": null, "borderEquiv": 17.6, "borderBySource": {"pachi7(実獲得・増減なし)": 17.6, "chonborista(表記出玉)": 17.7, "1geki(電サポ増減込み)": 18.1, "chonborista(出玉5%減)": 18.7, "p-town(電サポ-10%)": 18.7}, "avgPayout": null, "verified": true, "conflict": true, "note": "1gekiの表は列崩れで等価21.4と読めるが信頼不可。実質pachi7のみ。 ／2026-10-25監査：1gekiの表は列崩れではなく等価18.1(21.4は2.5円の行)。キー「1geki_garbled:21.4」は誤り→18.1に直す(今の21.4がstrict判定に入っていないかも確認)。増減なし前提ではpachi7 17.6とchonborista 17.7が一致→verified:true。電サポで玉が減る前提だと18.1〜18.7。p-townの2,673玉は1/199.8あたり(250×199.8÷2673=18.7)。 ／平均出玉2,673玉(p-town)は電サポ-10%前提でボーダー17.6(増減なし)と前提が違うので入れない。", "sources": ["https://pachiseven.jp/machines/6278", "https://1geki.jp/pachinko/p_oumi4sp_bl/11/", "https://1geki.jp/pachinko/p_oumi4sp_bl/", "https://chonborista.com/?p=133423", "https://p-town.dmm.com/machines/3882"], "avgPayoutPer": null}, {"rank": 9, "name": "PA大海物語Withアグネス・ラム Premium Edition", "maker": "三洋物産", "released": "2026-09-07", "type": "甘デジ", "P": 99.9, "Ptotal": null, "borderEquiv": 18.0, "borderBySource": {"1geki_70pct_99R": 16.4, "chonborista(削りナシ)": 18.0}, "avgPayout": null, "verified": false, "conflict": true, "note": "導入直後で暫定値。pachi7にボーダー欄なし。 ／2026-10-25監査：chonboristaの今の値は18.0(以前の暫定16.3から更新済み)。1geki 16.4と1.6回転差で、どちらが正しいかは未確認。安全側で18.0を推奨(16.4→18.0)。遊タイム(低確率239回→時短10000回)を追加。pachi7はボーダー未掲載。", "sources": ["https://pachiseven.jp/machines/7413", "https://1geki.jp/pachinko/pa_oumi_agnspe/11/", "https://chonborista.com/pachinko/sanyo/267135/", "https://1geki.jp/pachinko/pa_oumi_agnspe/", "https://chonborista.com/?p=267135"], "avgPayoutPer": null, "yutime": {"T": 239, "J": 10000}}, {"rank": 10, "name": "P大海物語5スペシャル", "maker": "三洋物産", "released": "2024-11-05", "type": "ミドル", "P": 319.6, "Ptotal": null, "borderEquiv": 18.0, "borderBySource": {"pachi7_P機_4h": 18.0, "chonborista(p-town引用・電サポ-5%・10h)": 17.7, "1geki_65pct_140R": 17.3}, "avgPayout": 4452, "verified": true, "conflict": true, "note": "P機/e機あり。差0.7(算出条件差)。 ／2026-10-25監査：遊タイム(低確率950回→時短350回、P機)を追加。borderBySourceの「pachi7_e機_4h:17.2」は1/348.5の別スペック(e機)なので外す。p-townの4,452個は1/319.6あたり。", "sources": ["https://pachiseven.jp/machines/7020", "https://1geki.jp/pachinko/p_oumi5sp/11/", "https://1geki.jp/pachinko/p_oumi5sp/", "https://chonborista.com/?p=222572"], "avgPayoutPer": "P", "yutime": {"T": 950, "J": 350}}, {"rank": 11, "name": "PA新海物語", "maker": "三洋物産", "released": "2022-08-22", "type": "甘デジ", "P": 99.9, "Ptotal": 66.6, "borderEquiv": 17.1, "borderBySource": {"pachi7(実獲得・増減なし)": 17.1, "nana-press(表記)": 15.9, "1geki_70pct_90R": 16.0, "p-town(電サポ-10%・10h)": 18.5, "chonborista(p-town引用)": 18.5}, "avgPayout": null, "verified": false, "conflict": true, "note": "1gekiの表は行ラベル崩れで信頼不可。実質pachi7のみ。 ／2026-10-25監査：Ptotal 1/66.6(大当り1/99.9＋サポートタイム1/199.8の合算、参考値)を追加。遊タイム(299回→時短379回)を追加。1gekiの等価は16.0(90個/R)で、「1geki_unreliable:18.8」は2.5円の行を読んだ誤り。資料差15.9〜18.5で一致しない。p-townの初当り期待出玉1,120玉はどの確率でもボーダーと合わないので不採用。", "sources": ["https://pachiseven.jp/machines/6567", "https://1geki.jp/pachinko/pa_shinumi_arbb/11/", "https://1geki.jp/pachinko/pa_shinumi_arbb/", "https://nana-press.com/kaiseki/machine/406/", "https://p-town.dmm.com/machines/4177", "https://chonborista.com/?p=169819"], "avgPayoutPer": null, "yutime": {"T": 299, "J": 379}}, {"rank": 12, "name": "e牙狼12 黄金騎士 極限", "maker": "サンセイR&D", "released": "2025-08-04", "type": "ミドル(LT)", "P": 437.4, "Ptotal": 349.9, "borderEquiv": 16.9, "borderBySource": {"pachi7_4h": 16.9, "1geki_65pct_140R": 17.0}, "avgPayout": 5180, "verified": true, "conflict": false, "note": "P=図柄揃い、Ptotal=合算(1geki/altema)。 ／2026-10-25監査：変更不要(Pはpachi7 1/437.49、1geki 1/437.4。合算1/349.99)。pachi7の5,180個は合算1/349.9あたり(250×349.99÷5180=16.9)。", "sources": ["https://pachiseven.jp/machines/7219", "https://1geki.jp/pachinko/e_garo12/11/", "https://1geki.jp/pachinko/e_garo12/"], "avgPayoutPer": "Ptotal"}, {"rank": 13, "name": "e東京喰種 超デカ超一撃ver.", "maker": "ビスティ", "released": "2026-06-08", "type": "ミドル(LT/超高)", "P": 999.0, "Ptotal": 349.9, "borderEquiv": 30.4, "borderBySource": {"pachi7_4h": 30.4, "1geki_65pct_140R": 30.9, "chonborista(削りナシ)": 30.3, "nana-press(65%・表記・増減なし)": 32.4}, "avgPayout": 2880, "verified": true, "conflict": true, "note": "差0.5。 ／2026-10-25監査：P=1/999・Ptotal=1/349.9・等価30.4は正しい(4資料で30.3〜32.4)。ボーダーが30台なのは超デカSTART等でヘソに入りやすい設計のため。pachi7の2,880個(払出3,090)は合算1/349.9あたり(250×349.9÷2880=30.4)。chonboristaは図柄揃いを1/999.9と表記(他は約1/999)。", "sources": ["https://pachiseven.jp/machines/7399", "https://1geki.jp/pachinko/e_tokyoghoul_tyo1geki/11/", "https://chonborista.com/?p=255857", "https://nana-press.com/kaiseki/machine/1196/"], "avgPayoutPer": "Ptotal"}, {"rank": 14, "name": "eフィーバー機動戦士ガンダムSEED クライマックス", "maker": "SANKYO", "released": "2026-08-03", "type": "ミドル(LT)", "P": 399.9, "Ptotal": 349.9, "borderEquiv": 16.6, "borderBySource": {"pachi7_4h": 16.6, "1geki_65pct_140R": 16.6}, "avgPayout": 5270, "verified": true, "conflict": false, "note": "2026-10-25監査：Ptotal null→1/349.9(1gekiの注記「大当たり確率1/349.9」)。1/399.9は10R大当りとチャージからのLT突入の合算(pachi7)。pachi7の5,270個は1/349.9あたり(250×349.9÷5270=16.6)。", "sources": ["https://pachiseven.jp/machines/7406", "https://1geki.jp/pachinko/e_gundamseed/11/", "https://1geki.jp/pachinko/e_gundamseed/"], "avgPayoutPer": "Ptotal"}, {"rank": 15, "name": "PA海物語3R3", "maker": "三洋物産", "released": "2025-06-02", "type": "甘デジ", "P": 99.9, "Ptotal": null, "borderEquiv": 17.4, "borderBySource": {"pachi7_4h": 17.4, "1geki_70pct_90R": 17.3}, "avgPayout": null, "verified": true, "conflict": false, "note": "2026-10-25監査：変更不要。pachi7の初当り実質1,500個は1/99.9で計算すると16.7で同サイトの17.4と合わないのでavgPayoutは入れない。", "sources": ["https://pachiseven.jp/machines/7162", "https://1geki.jp/pachinko/pa_umi_3r3/11/", "https://1geki.jp/pachinko/pa_umi_3r3/"], "avgPayoutPer": null}], "slot": [{"name": "ネオアイムジャグラーEX", "maker": "北電子", "released": "2025-09-01", "kind": "slot", "type": "ノーマル", "p1": 168.5, "pBySetting": [168.5, 161.0, 148.6, 142.2, 128.5, 127.5], "ceilingG": null, "ceilingUnit": "G", "ceilingNote": "天井なし", "avgGain": null, "ceilingGain": null, "coin50": null, "payout": [97.0, 98.0, 99.5, 101.1, 103.3, 105.5], "verified": true, "conflict": true, "note": "合算確率。BIG1/273.1 REG1/439.8(設定1)。獲得枚数BIG約252枚/REG約96枚。coin50は調査中。 ／2026-10-25監査：ボーナス確率・機械割は現データと一致(パチ7/ちょんぼりすた/なな徹/1geki)。coin50は未確認のまま(null維持)。ぶどうは資料間で設定1〜5が1/6.02〜1/6.06と食い違い。", "sources": ["https://pachiseven.jp/machines_v2/7179", "https://chonborista.com/?p=236054", "https://nana-press.com/kaiseki/machine/978/30873/", "https://1geki.jp/slot/s_nijex/0/", "https://p-town.dmm.com/machines/4801"], "ceilingResetG": null, "pBB": [273.1, 269.7, 269.7, 259.0, 259.0, 255.0], "pRB": [439.8, 399.6, 331.0, 315.1, 255.0, 255.0], "pGrape": [6.06, 6.04, 6.04, 6.04, 6.02, 5.8], "pGrapeAlt": {"p-town(ガリぞう調べ)": [6.02, 6.02, 6.02, 6.02, 6.02, 5.78], "nana-press": "設定6の3000G実戦値1/5.83のみ"}, "grapeNote": "1gekiのネオ用ページのぶどう表は6号機アイムEXページと同一値で、同ページ注記でも単独/重複は前作データ。ネオ固有の設定別ぶどうは未確認扱い。コイン持ちは全資料で調査中/記載なし=未確認。BIG約252枚/REG約96枚"}, {"name": "マイジャグラーV", "maker": "北電子", "released": "2021-12-06", "kind": "slot", "type": "ノーマル", "p1": 163.8, "pBySetting": [163.8, 159.1, 148.6, 135.4, 126.8, 114.6], "ceilingG": null, "ceilingUnit": "G", "ceilingNote": "天井なし", "avgGain": null, "ceilingGain": null, "coin50": 42, "payout": [97.0, 98.0, 99.9, 102.8, 105.3, 109.4], "verified": true, "conflict": true, "note": "合算確率。BIG1/273.1 REG1/409.6(設定1)。coin50は未確認。 ／2026-10-25監査：coin50: null→42(ちょんぼりすた約42G、ガリぞう1kベース設定1=42.03G/K)。ボーナス確率・機械割は一致。ぶどう・重複REG・単独REGを追加(2系統で小差)。", "sources": ["https://pachiseven.jp/machines_v2/6421", "https://nana-press.com/post/1546517", "https://chonborista.com/?p=152973", "https://nana-press.com/kaiseki/machine/191/8706/", "https://p-town.dmm.com/machines/4029", "https://nana-press.com/post/1563951/2", "https://nana-press.com/post/1556211"], "ceilingResetG": null, "pBB": [273.1, 270.8, 266.4, 254.0, 240.1, 229.1], "pRB": [409.6, 385.5, 336.1, 290.0, 268.6, 229.1], "pGrape": [5.9, 5.88, 5.82, 5.81, 5.79, 5.69], "pGrapeAlt": {"p-town/なな徹記事(ガリぞう調べ)": [5.9, 5.85, 5.8, 5.78, 5.76, 5.66]}, "pCherryRB": [1091.69, 1094.48, 1046.38, 1026.68, 888.35, 759.1], "pCherryRBAlt": {"ガリぞう調べ": [1092.27, 1074.36, 1057.03, 1008.25, 862.32, 762.05]}, "pSoloRB": [652.73, 607.65, 500.25, 411.91, 397.19, 333.81], "pSoloRBAlt": {"ガリぞう調べ": [655.36, 601.25, 492.75, 407.06, 390.1, 327.68]}, "grapeNote": "主値はなな徹(アプリ各設定300万G実戦値)。BIG約240/REG約96枚"}, {"name": "L東京喰種", "maker": "スパイキー/フィールズ", "released": "2025-02-03", "kind": "slot", "type": "AT", "p1": 394.4, "pBySetting": [394.4, 380.5, 357.0, 325.9, 291.2, 261.3], "ceilingG": 1200, "ceilingUnit": "G", "ceilingNote": "天井2種。(1)AT/CZ間(液晶G数、スイカで加算あり)600G+α→CZ(またはAT)。p-townは『ほぼCZで失敗も多い』。設定変更時はこのCZ天井が最大200G+α、有馬ジャッジメント失敗後は100G+α。(2)AT間1200G+α(実G、メニューで確認)→AT当選。AT天井の設定変更時短縮は未確認。CZ確率1/262.6〜1/203.7", "avgGain": null, "ceilingGain": null, "coin50": 31, "payout": [97.5, 99.0, 101.6, 105.6, 110.3, 114.9], "verified": true, "conflict": false, "note": "CZ確率1/262.6(設定1)。ATは差枚管理。天井恩恵=CZ/AT当選のみ。導入約12000台(ちょんぼりすた)。avgGain未確認。 [獲得枚数調査]avgGain/ceilingGain: 各サイトに記載なし(2026-10-25調査)。 ／2026-10-25監査：【重大】現ceilingG=600はCZ天井でAT当選ではない。p1(AT確率)と組み合わせるならAT保証の天井は1200G(AT間)。ceilingResetG=200もCZ天井のみでAT天井短縮は未確認→null推奨。avgGain/ceilingGainは未確認。", "sources": ["https://pachiseven.jp/machines_v2/7113", "https://chonborista.com/?p=226073", "https://p-town.dmm.com/specials/4030", "https://1geki.jp/slot/l_tokyoghoul/3/"], "avgGainSources": ["https://pachiseven.jp/machines_v2/7113", "https://chonborista.com/?p=226073", "https://1geki.jp/slot/l_tokyoghoul/3/", "https://p-town.dmm.com/specials/4030"], "ceilingResetG": null, "ceilingCounter": "AT間の実ゲーム数（メニュー画面で確認。液晶のゲーム数はCZ天井用でスイカで加算されるので使わない）"}, {"name": "スマスロ 甲鉄城のカバネリ 海門決戦", "maker": "サミー/タイヨーエレック", "released": "2026-03-02", "kind": "slot", "type": "AT(ST)", "p1": 254.2, "pBySetting": [254.2, 242.3, 239.6, 214.0, 203.2, 195.1], "ceilingG": 996, "ceilingUnit": "G", "ceilingNote": "ST間996G+α or 6周期(早い方)でエピソードボーナス→ST突入濃厚。設定変更後・ST駆け抜け後・景之ST後は596G/4周期。駿城ボーナス失敗時は周期数とST間G数を引き継ぐ(ST当選でリセット)。ボーナス初当り(駿城+エピソード合算)は1/254.2〜1/195.1", "avgGain": null, "ceilingGain": null, "coin50": 31.4, "payout": [97.5, 98.5, 100.8, 106.0, 111.0, 114.9], "verified": true, "conflict": false, "note": "ST確率1/422.5(設定1)。nana-pressは等価400G〜が期待値1000円以上の目安。avgGain未確認。導入約20000台〜。 [獲得枚数調査]avgGain/ceilingGain: 記載なし(2026-10-25調査、altemaは403)。 ／2026-10-25監査：【重大】現p1=254.2はボーナス(駿城+エピソード)初当りで、天井カウンタはST当選でしかリセットされない。天井計算にはST確率1/422.5(設定1)〜1/318.5を使うべき。avgGain: なな徹トップの『944枚』はST平均ではなく海門回想の移行条件(1gekiで確認)→未確認。", "sources": ["https://pachiseven.jp/machines_v2/7326", "https://chonborista.com/?p=248689", "https://nana-press.com/kaiseki/machine/1097/", "https://nana-press.com/kaiseki/machine/1097/35403/", "https://1geki.jp/slot/l_kabaneri2/89/"], "avgGainSources": ["https://pachiseven.jp/machines_v2/7326", "https://chonborista.com/?p=248689"], "ceilingResetG": 596, "pCeil": [422.5, 405.9, 398.7, 357.2, 332.6, 318.5], "ceilingCounter": "前回のST当選からのゲーム数（駿城ボーナスが失敗してもST間ゲーム数は引き継ぐので、データカウンターのゲーム数を足し合わせる）"}, {"name": "ゴーゴージャグラー3", "maker": "北電子", "released": "2023-07-03", "kind": "slot", "type": "ノーマル", "p1": 149.6, "pBySetting": [149.6, 145.3, 139.7, 130.5, 123.7, 117.4], "ceilingG": null, "ceilingUnit": "G", "ceilingNote": "天井なし", "avgGain": null, "ceilingGain": null, "coin50": 40, "payout": [97.2, 98.2, 99.4, 101.6, 103.8, 106.5], "verified": true, "conflict": false, "note": "合算確率。BIG/REG(設定1)=1/259.0 / 1/354.2。coin50=約40Gはちょんぼりすたのみ。 ／2026-10-25監査：現データと一致。coin50=40は なな徹(約40G)でも確認。ぶどうは単一系統。", "sources": ["https://chonborista.com/?p=187825", "https://p-town.dmm.com/machines/4375", "https://nana-press.com/kaiseki/machine/565/15058/", "https://nana-press.com/post/1623268/2", "https://nana-press.com/post/1595428/2", "https://p-town.dmm.com/specials/3029"], "ceilingResetG": null, "pBB": [259.0, 258.0, 257.0, 254.0, 247.3, 234.9], "pRB": [354.2, 332.7, 306.2, 268.6, 247.3, 234.9], "pGrape": [6.25, 6.2, 6.15, 6.07, 6.0, 5.92], "grapeNote": "ぶどうはガリぞう調べ逆算値のみ(なな徹の2記事だが同一調査者=実質1系統)。単独/重複REGの設定別は未確認。BIG約240/REG約96枚。1kベース(ガリぞう)設定1適当押し約39.5〜40.0G"}, {"name": "スマスロ モンキーターンV", "maker": "山佐", "released": "2023-12-04", "kind": "slot", "type": "AT", "p1": 299.8, "pBySetting": [299.8, 295.5, null, 258.8, 235.7, 222.9], "ceilingG": 795, "ceilingUnit": "G", "ceilingNote": "795G+α or 周期天井(モードA6/B3/天国1周期)でAT。設定変更時・青島VS波多野敗北後は495G+α/最大4周期。激走チャージ天井131G(短縮81G)", "avgGain": null, "ceilingGain": null, "coin50": 32, "payout": [97.9, 98.9, null, 104.5, 110.2, 114.9], "verified": true, "conflict": false, "note": "設定3の値は取得元の表で欠落しnull。ちょんぼりすた平均TY約440/MY約2723(設定1推定)。導入約15000台。 [獲得枚数調査]avgGain/ceilingGain: 記載なし(平均TY/MYは定義不明で不採用)。 ／2026-10-25監査：現データと一致。設定3は全資料で非公表(null維持)。前兆G数・avgGain・ceilingGainは未確認。", "sources": ["https://pachiseven.jp/machines_v2/6815", "https://chonborista.com/?p=198173", "https://nana-press.com/kaiseki/machine/644/18016/"], "avgGainSources": ["https://pachiseven.jp/machines_v2/6815", "https://chonborista.com/?p=198173"], "ceilingResetG": 495}, {"name": "スマスロ 北斗の拳", "maker": "サミー/タイヨーエレック", "released": "2023-04-03", "kind": "slot", "type": "AT(BB)", "p1": 383.4, "pBySetting": [383.4, 370.5, null, 297.8, 258.7, 235.1], "ceilingG": 1268, "ceilingUnit": "G", "ceilingNote": "1268G+αでバトルボーナス(継続率優遇)。設定変更時800G+α(800G到達で短縮必ず当選)。300/777/800G到達時に天井短縮抽選(当選率は調査中)、当選時は最大32Gの前兆。777Gでの短縮当選は北斗揃い。前兆はパチ7で6〜32G(平均値は未確認)", "avgGain": null, "ceilingGain": 845, "coin50": 34.7, "payout": [98.0, 98.9, null, 105.7, 110.0, 113.0], "verified": true, "conflict": false, "note": "設定3欠落。coin50はパチ7=34.7、ちょんぼりすた=約35(丸め差)。北斗揃い1/7274。天井到達時のAT平均獲得は全体平均の1.5倍以上との記述(パチ7)。 [獲得枚数調査]ceilingGain=845枚はちょんぼりすた「天井到達時は平均845枚」の単一ソース(未検証)。パチセブンは「天井からのAT平均は全体平均の1.5倍以上」と数値なし。avgGain: BB1セット約110枚の記載のみでAT1回平均は記載なし。 ／2026-10-25監査：現データと一致。zenchoGは平均未確認(最大32G)。ceilingGain=845はちょんぼりすた単独のまま(パチ7は『全体平均の1.5倍以上』のみ)。avgGain(AT1回平均)は未確認、BB1セット約110枚のみ。", "sources": ["https://pachiseven.jp/machines_v2/6692", "https://chonborista.com/?p=181626", "https://nana-press.com/kaiseki/machine/514/", "https://nana-press.com/kaiseki/machine/514/13775/"], "avgGainSources": ["https://pachiseven.jp/machines_v2/6692", "https://chonborista.com/?p=181626", "https://nana-press.com/kaiseki/machine/514/", "https://1geki.jp/slot/s_sma_hokutonoken/3/", "https://p-town.dmm.com/specials/2949"], "ceilingResetG": 800}, {"name": "ファンキージャグラー2", "maker": "北電子", "released": "2021-10-04", "kind": "slot", "type": "ノーマル", "p1": 165.9, "pBySetting": [165.9, 158.3, 150.7, 140.6, 133.2, 119.6], "ceilingG": null, "ceilingUnit": "G", "ceilingNote": "天井なし", "avgGain": null, "ceilingGain": null, "coin50": 42, "payout": [97.0, 98.5, 99.8, 102.0, 104.3, 109.0], "verified": true, "conflict": true, "note": "合算確率。BIG/REG(設定1)=1/266.4 / 1/439.8。coin50約42Gはちょんぼりすたのみ。導入約30000台。 ／2026-10-25監査：ボーナス確率・機械割は一致(4資料)。ぶどう/重複REG/単独REGを追加(3系統で小差)。coin50は単一資料。", "sources": ["https://pachiseven.jp/machines_v2/6338", "https://chonborista.com/?p=144333", "https://nana-press.com/kaiseki/machine/142/8879/", "https://1geki.jp/slot/s_funkyjuggler2/0/", "https://nana-press.com/post/1563951/2"], "ceilingResetG": null, "pBB": [266.4, 259.0, 256.0, 249.2, 240.1, 219.9], "pRB": [439.8, 407.1, 366.1, 322.8, 299.3, 262.1], "pGrape": [5.95, 5.92, 5.9, 5.85, 5.78, 5.72], "pGrapeAlt": {"1geki(アプリ600万G)": [5.96, 5.92, 5.88, 5.87, 5.79, 5.72], "ガリぞう調べ": [5.94, 5.93, 5.88, 5.83, 5.75, 5.66]}, "pCherryRB": [1385.67, 1397.94, 1274.41, 1217.03, 1106.59, 1017.97], "pCherryRBAlt": {"1geki(中段チェリー含む)": [1365.85, 1424.5, 1333.33, 1177.86, 1057.08, 1026.69], "ガリぞう調べ": [1424.7, 1394.38, 1285.02, 1149.75, 1110.78, 992.97]}, "pSoloRB": [644.6, 562.32, 504.96, 451.06, 417.18, 361.75], "pSoloRBAlt": {"1geki": [648.51, 580.05, 513.08, 447.63, 413.56, 353.98], "ガリぞう調べ": [636.27, 574.88, 512.0, 448.88, 409.6, 356.17]}, "grapeNote": "主値はなな徹(アプリ各設定300万G)。coin50=42はちょんぼりすたのみ。BIG約240/REG約96枚"}, {"name": "スマスロ リコリス・リコイル", "maker": "サミー", "released": "2026-09-07", "kind": "slot", "type": "AT(ST)", "p1": 328.8, "pBySetting": [328.8, 323.4, 312.1, 288.3, 271.6, 256.7], "ceilingG": 850, "ceilingUnit": "G", "ceilingNote": "天井3種。(1)CZ間600G(前回ラッシュ駆け抜け時250G)→CZ。(2)通常時最大850G→プロローグ経由リコリスラッシュ。内部の天井候補は850/750/600/400/250G(振り分け率はパチ7に一部あるが未確定)。設定変更後・駆け抜け後は最大600G。(3)上位CZ失敗後250G→成功濃厚CZ。CZ確率1/198.7〜1/169.4", "avgGain": null, "ceilingGain": null, "coin50": 31.8, "payout": [97.9, 98.9, 101.3, 106.1, 110.4, 114.6], "verified": true, "conflict": false, "note": "p1はリコリスラッシュ(ST)初当り。CZ確率1/198.7(設定1)。AT純増(ボーナス中)約8.4枚/G。導入約20000台(増産の噂)。 [獲得枚数調査]avgGain/ceilingGain: 記載なし(Legendary Lycoris約2400枚は特化ゾーン期待枚数で不採用)。 ／2026-10-25監査：ceilingResetG=600を追加(現データに欠落。p-town・ちょんぼりすたで確認)。850G固定扱いだと内部で短い天井が選ばれる分、期待値はやや控えめに出る(安全側)。avgGain/ceilingGainは未確認。", "sources": ["https://pachiseven.jp/machines_v2/7419", "https://chonborista.com/?p=261631", "https://nana-press.com/kaiseki/machine/1166/", "https://p-town.dmm.com/specials/5388"], "avgGainSources": ["https://pachiseven.jp/machines_v2/7419", "https://chonborista.com/?p=261631", "https://p-town.dmm.com/specials/5388"], "ceilingResetG": 600}, {"name": "スマスロ 北斗の拳 転生の章2", "maker": "サミー/銀座", "released": "2026-01-05", "kind": "slot", "type": "AT", "p1": 366.0, "pBySetting": [366.0, 357.0, 336.3, 298.7, 283.2, 273.1], "ceilingG": 1536, "ceilingUnit": "あべし", "ceilingNote": "あべし天井。モード別天井 A1536/B896/C576/天国128あべし。設定変更時最大1280あべし(恩恵はATのみ)。通常天井はAT+ATレベル3以上(1473あべし以降の当選でレベル3以上濃厚)。なな徹は1G≒1.5あべしで換算し、期待値計算で1536あべし=1000G、1280あべし=850Gを使用", "avgGain": null, "ceilingGain": null, "coin50": 31.5, "payout": [97.6, 98.4, 100.7, 106.2, 111.1, 114.9], "verified": true, "conflict": false, "note": "天井は擬似ゲーム数(あべし)でG数と一致しない。 [獲得枚数調査]avgGain/ceilingGain: 記載なし。 ／2026-10-25監査：【重大(計算方法次第)】天井1536/1280は『あべし』でG数ではない。アプリがG数として扱うなら天井≒1000G、リセット≒850Gに換算が必要。avgGain/ceilingGainは未確認。", "sources": ["https://pachiseven.jp/machines_v2/7282", "https://nana-press.com/kaiseki/machine/1059/", "https://1geki.jp/slot/l_hokuto_tensei2/39/", "https://nana-press.com/kaiseki/machine/1059/33018/"], "avgGainSources": ["https://pachiseven.jp/machines_v2/7282", "https://1geki.jp/slot/l_hokuto_tensei2/3/", "https://p-town.dmm.com/specials/4745"], "ceilingResetG": 1280, "ceilingGApprox": 1000, "ceilingResetGApprox": 850}, {"name": "スマスロ ミリオンゴッド-神々の軌跡-", "maker": "ミズホ/ユニバーサル", "released": "2026-04-20", "kind": "slot", "type": "AT(GG)", "p1": 533, "pBySetting": [533, 420, 496, 338, 455, 295], "ceilingG": 1480, "ceilingUnit": "G", "ceilingNote": "GG間1480G+αでGG+ループストック(A〜D各16.7%、A+Z-ZONE33.2%)。設定変更時のみ天井G数を抽選: 510G 15.2% / 1000G 20.3% / 1480G 64.5%(全設定共通)。通常時(非リセット)は1480G固定。天井前兆2〜24G(パチ7、平均は未確認)。前兆中でも規定G到達で恩恵。0Gからの天井到達率約7.7%(なな徹)", "avgGain": null, "ceilingGain": null, "coin50": 30.8, "payout": [97.2, 99.1, 102.1, 106.9, 111.7, 114.6], "verified": true, "conflict": false, "note": "GG1セット平均約350枚(nana-press)。AT1回平均は未確認。奇数設定=連チャン優遇/偶数=初当り軽い。 [獲得枚数調査]avgGain: GG1セット平均約350枚(1geki/nana-press)のみでAT1回平均は記載なし。ceilingGain記載なし。 ／2026-10-25監査：ceilingResetGが欠落→リセット時は510/1000/1480の抽選(単一値なら1480が安全側)。現noteの『天井G数は510/1000/1480の抽選』は設定変更時限定と明記すべき。avgGainはGG1セット約350枚のみ(AT1回平均は未確認)。", "sources": ["https://pachiseven.jp/machines_v2/7345", "https://nana-press.com/kaiseki/machine/1112/", "https://chonborista.com/?p=258499", "https://nana-press.com/kaiseki/machine/1112/35715/"], "avgGainSources": ["https://pachiseven.jp/machines_v2/7345", "https://1geki.jp/slot/l_milliongod_kiseki/81/", "https://nana-press.com/kaiseki/machine/1112/35723/"], "ceilingResetG": null, "ceilingResetMix": [{"G": 510, "w": 15.2}, {"G": 1000, "w": 20.3}, {"G": 1480, "w": 64.5}]}, {"name": "ハッピージャグラーVIII", "maker": "北電子", "released": "2022-10-24", "kind": "slot", "type": "ノーマル", "p1": 161.8, "pBySetting": [161.8, 154.9, 146.9, 137.7, 127.5, 120.0], "ceilingG": null, "ceilingUnit": "G", "ceilingNote": "天井なし", "avgGain": null, "ceilingGain": null, "coin50": 42, "payout": [97.0, 98.1, 99.9, 102.9, 105.8, 108.4], "verified": true, "conflict": true, "note": "合算確率。BIG/REG(設定1)=1/273.1 / 1/397.2。coin50はちょんぼりすたのみ。導入約22000台。 ／2026-10-25監査：現データと一致。coin50=42は なな徹(約42G)でも確認。ぶどう等を追加。", "sources": ["https://pachiseven.jp/machines_v2/6617", "https://chonborista.com/?p=173776", "https://nana-press.com/kaiseki/machine/445/11637/", "https://nana-press.com/post/1595428/2"], "ceilingResetG": null, "pBB": [273.1, 270.8, 263.2, 254.0, 239.2, 226.0], "pRB": [397.2, 362.1, 332.7, 300.6, 273.1, 256.0], "pGrape": [6.07, 6.03, 6.0, 5.86, 5.84, 5.8], "pGrapeAlt": {"ガリぞう調べ": [6.05, 6.01, 5.98, 5.83, 5.81, 5.79]}, "pCherryRB": [1057.0, 993.0, 885.6, 809.1, 728.2, 642.5], "pSoloRB": [636.3, 569.9, 532.8, 478.4, 436.9, 425.6], "grapeNote": "pGrape主値はなな徹(アプリ300万G)。重複/単独REGはガリぞう調べのみ(単一系統)。BIG約240/REG約96枚"}, {"name": "L戦国乙女5 業火を穿つ宿焔の双刃", "maker": "オリンピア/平和", "released": "2026-06-08", "kind": "slot", "type": "AT", "p1": 359.5, "pBySetting": [359.5, 350.8, 332.5, 302.8, 281.0, 262.9], "ceilingG": 999, "ceilingUnit": "G", "ceilingNote": "実G999G+α or 6周期(通常A6/通常B3/天国1)でAT。設定変更時650G+α/最大4周期。強カワチャンスのG数加算は天井対象外", "avgGain": null, "ceilingGain": null, "coin50": 31.0, "payout": [97.9, 98.9, 101.0, 106.2, 111.1, 114.9], "verified": true, "conflict": false, "note": "パチ7の上部サマリは天井『調査中』だが本文は999G+α(nana-pressと一致)。導入約20000台〜。 [獲得枚数調査]avgGain/ceilingGain: 記載なし(パチ7は天井等調査中)。 ／2026-10-25監査：現データと一致。coin50=31.0はなな徹・ちょんぼりすたで確認(パチ7は調査中)。前兆・avgGain・ceilingGainは未確認。", "sources": ["https://pachiseven.jp/machines_v2/7396", "https://chonborista.com/?p=256147", "https://nana-press.com/kaiseki/machine/1160/"], "avgGainSources": ["https://pachiseven.jp/machines_v2/7396", "https://chonborista.com/?p=256147"], "ceilingResetG": 650}, {"name": "アイムジャグラーEX(6号機)", "maker": "北電子", "released": "2020-12-14", "kind": "slot", "type": "ノーマル", "p1": 168.5, "pBySetting": [168.5, 161.0, 148.6, 142.2, 128.5, 127.5], "ceilingG": null, "ceilingUnit": "G", "ceilingNote": "天井なし", "avgGain": null, "ceilingGain": null, "coin50": 40, "payout": [97.0, 98.0, 99.5, 101.1, 103.3, 105.5], "verified": true, "conflict": true, "note": "合算確率。ちょんぼりすたの表は一部セル欠落。同一数値がネオアイムEXとして掲載され、パチ7に同機の個別ページ未確認。導入予定約55000台。 ／2026-10-25監査：1geki(s_ij_ex_6)で設定1〜6のBIG/REG/合算を確認→verified=trueにできる。ぶどう・重複REG・単独REGを追加(2系統で差あり、特に設定3の重複REG 1/1239 vs 1/1092)。", "sources": ["https://chonborista.com/?p=103087", "https://pachiseven.jp/machines_v2/7179", "https://1geki.jp/slot/s_ij_ex_6/0/", "https://p-town.dmm.com/machines/3626", "https://nana-press.com/post/1563951/2"], "ceilingResetG": null, "pBB": [273.1, 269.7, 269.7, 259.0, 259.0, 255.0], "pRB": [439.8, 399.6, 331.0, 315.1, 255.0, 255.0], "pGrape": [6.06, 6.04, 6.04, 6.04, 6.02, 5.8], "pGrapeAlt": {"p-town/なな徹(ガリぞう調べ)": [6.02, 6.02, 6.02, 6.02, 6.02, 5.78]}, "pCherryRB": [1466.28, 1269.04, 1239.16, 1031.99, 843.17, 850.34], "pCherryRBAlt": {"ガリぞう調べ": [1456.36, 1310.72, 1092.27, 1057.03, 851.12, 851.12]}, "pSoloRB": [644.33, 572.74, 490.92, 450.86, 360.23, 373.69], "pSoloRBAlt": {"ガリぞう調べ": [630.15, 574.88, 474.9, 448.88, 364.09, 364.09]}, "grapeNote": "主値は1geki(アプリ600万G実戦値)。coin50=40はちょんぼりすたのみ。BIG約252/REG約96枚"}, {"name": "Lパチスロ 革命機ヴァルヴレイヴ2", "maker": "SANKYO", "released": "2025-11-04", "kind": "slot", "type": "AT", "p1": 476, "pBySetting": [476, 473, null, 464, 459, 456], "ceilingG": 1500, "ceilingUnit": "G", "ceilingNote": "天井4種。(1)CZ周期5スルー後6周期目(モード別A6/B3/C5/天国1)→CZ。(2)CZ間999G+α→CZ。(3)決戦ボーナス3連続AT非当選→次回ボーナスが革命ボーナス濃厚。(4)通常時実G1500G+α→決戦ボーナス/革命ボーナス/AT(約1:1:1)。リセット時は(4)が1000G+α、(1)が最大3周期。CZ確率1/324(全設定共通)", "avgGain": null, "ceilingGain": null, "coin50": 32.7, "payout": [97.7, 99.3, null, 104.7, 110.8, 114.9], "verified": true, "conflict": false, "note": "CZ確率1/324(全設定共通)。p1はボーナス+AT直撃合算。天井はp-townが『6周期/CZ間999G+α』と別条件を記載(要確認)。導入約25000台。 [獲得枚数調査]avgGain: 革命ボーナス平均約460枚(パチセブン/ちょんぼりすた)のみでAT込み平均は記載なし。ceilingGain記載なし。 ／2026-10-25監査：ceilingResetG=1000を追加(欠落)。天井恩恵はAT確定ではなく決戦/革命/AT約1:1:1。p-townの『6周期/CZ間999G』はCZ用の別天井で食い違いではない→conflict=false。p1は革命+決戦+AT直撃の合算。設定3は非公表。avgGainは革命ボーナス約460枚のみ。", "sources": ["https://pachiseven.jp/machines_v2/7259", "https://chonborista.com/?p=243853", "https://p-town.dmm.com/specials/4585"], "avgGainSources": ["https://pachiseven.jp/machines_v2/7259", "https://chonborista.com/?p=243853"], "ceilingResetG": 1000}, {"name": "eフィーバー妖怪ウォッチ", "maker": "SANKYO", "released": "2026-11-02", "kind": "pachinko", "type": "スマパチ ミドル 1種2種混合機(LT搭載・転落タイプ)", "p1": 319.7, "pBySetting": null, "ceilingG": null, "ceilingUnit": null, "ceilingNote": "遊タイム非搭載。時短100回(コマチャレンジ)", "avgGain": null, "ceilingGain": null, "coin50": null, "payout": null, "border": {"equal": 17.0, "equalAlt": 17.5, "unit": "回転/1000円(等価4.0円)", "note": "なな徹17.0 / ちょんぼりすた17.5(暫定)。P-townはボーダー準備中"}, "rush": {"rushEntry": 0.61, "totalContinue": 0.8, "rushHit": "1/41.9", "jikanHit": "1/399.6"}, "verified": false, "conflict": true, "note": "パチンコ。パチスロ版は確認できず。導入日はパチ7/1geki/ちょんぼりすた/P-town系で11/2(ちょんぼりすた別ページに10/5の記載あり)。ボーダーは2サイトで17.0と17.5(暫定)。 ／2026-10-25監査：slot.json内の機種。P=1/319.7はpachi7・nana-press・chonboristaで一致。ボーダーは2資料で0.5差、chonboristaは暫定値なのでverified:false推奨。コマチャレンジ(時短100回)の図柄揃い1/399.6は時短中の引き戻しで初当たり合算には入れない。遊タイム非搭載。pachi7はボーダー未掲載。", "sources": ["https://pachiseven.jp/machines_v2/7453", "https://nana-press.com/kaiseki/machine/1234/", "https://chonborista.com/?p=264594", "https://1geki.jp/newmachinecalender/202611/"], "P": 319.7, "borderEquiv": 17.0, "borderBySource": {"nana-press": 17.0, "chonborista(暫定・削りナシ)": 17.5}, "avgPayout": null}]}/*END*/;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const mark = (m) => (m.conflict ? '（資料で食い違いあり）' : m.verified === false ? '（1資料のみ）' : '');
+const srcLinks = (m) => (m.sources || []).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">資料${i + 1}</a>`).join('・');
+function fillMachineSelects() {
+  const pm = MACHINES.pachinko, sm = MACHINES.slot.filter((m) => m.kind !== 'pachinko');
+  const pAll = [...pm, ...MACHINES.slot.filter((m) => m.kind === 'pachinko')];
+  $('pm').innerHTML = '<option value="">（手で入れる）</option>' + pAll.map((m, i) => `<option value="${i}">${esc(m.name)}${mark(m)}</option>`).join('');
+  $('sm').innerHTML = '<option value="">（手で入れる）</option>' + sm.map((m, i) => `<option value="${i}">${esc(m.name)}${mark(m)}</option>`).join('');
+  $('pm').onchange = () => {
+    const m = pAll[$('pm').value];
+    curPY = null;
+    if (!m) { $('pm-note').textContent = ''; renderAll(); return; }
+    if (m.P) $('P').value = m.P;
+    const my = Calc.machineY(m);
+    if (my) { $('Y').value = Math.round(my.Y); curPY = { ...my, Y: Math.round(my.Y), yutime: m.yutime || null }; }
+    // 遊タイム（資料で確かめた機種だけ）。いまの回転数は自分で入れる
+    if (m.yutime) { $('yT').value = m.yutime.T; $('yJ').value = m.yutime.J; $('yu').open = true; }
+    else { $('yT').value = ''; $('yJ').value = ''; }
+    const bs = Object.entries(m.borderBySource || {}).filter(([k, x]) => x && !/garbled|unreliable/.test(k));
+    const hiB = bs.length ? Math.max(...bs.map(([, x]) => x)) : null;
+    const bsText = bs.length > 1 ? `<br>資料ごとの等価ボーダー：${bs.map(([k, x]) => `${esc(k.split('_')[0])} ${x}`).join('／')}（持ち玉比率・出玉の前提がちがう）。${hiB > m.borderEquiv ? `厳しめに見るなら等価で${hiB}回転を超えているか。` : ''}` : '';
+    $('pm-note').innerHTML = `<p class="machine-key">大当たり <b>1/${m.P ?? '—'}</b>　等価ボーダー <b>${m.borderEquiv ?? '—'}</b>回転${mark(m)}${m.yutime ? `　遊タイム ${m.yutime.T}回転` : ''}</p>` +
+      `<details class="memo"><summary>この機種の資料メモ</summary><p>${esc(m.maker)}${m.released ? '・' + esc(m.released) : ''}。平均出玉は等価ボーダーから出している（250×確率の分母÷ボーダー）。${bsText}${m.note ? '<br>' + esc(m.note) : ''}<br>${srcLinks(m)}</p></details>`;
+    renderAll();
+  };
+  $('sm').onchange = () => {
+    const m = sm[$('sm').value];
+    $('sreset').checked = false;
+    if (!m) { $('sm-note').textContent = ''; $('sreset-box').hidden = true; renderAll(); return; }
+    // 天井の計算に使う確率：天井がリセットされる当たり（カバネリはST）の確率。なければ初当たり確率
+    const pc = Array.isArray(m.pCeil) && m.pCeil[0] > 1 ? m.pCeil[0] : m.p1;
+    if (pc) $('p').value = pc;
+    const isG = (m.ceilingUnit || 'G') === 'G', reset = $('sreset').checked;
+    const gNorm = isG ? m.ceilingG : m.ceilingGApprox, gReset = isG ? m.ceilingResetG : m.ceilingResetGApprox;
+    if (gNorm) $('G').value = reset && gReset ? gReset : reset && m.ceilingResetMix ? Math.max(...m.ceilingResetMix.map((c) => c.G)) : gNorm;
+    $('sreset-box').hidden = !((gNorm && gReset) || m.ceilingResetMix);
+    $('zen').value = m.zenchoG > 0 ? m.zenchoG : ''; // 前の機種の前兆を持ち越さない（空欄＝0で計算し、判定は注意になる）
+    // 前の機種の獲得枚数を残さない（データか、この機種の記録があるときだけ入る）
+    $('W0').value = m.avgGain || ''; $('W1').value = m.ceilingGain || '';
+    if (m.coin50) $('c').value = m.coin50;
+    const gs = gainStats();
+    if (!m.avgGain && gs.norm.n) $('W0').value = Math.round(gs.norm.mean);
+    if (!m.ceilingGain && gs.ceil.n) $('W1').value = Math.round(gs.ceil.mean);
+    const unitWarn = m.ceilingG == null ? '<br>天井のない機種（ノーマル・Aタイプ）。天井狙いはできないので、設定推測のタブで機種を選んで使う。'
+      : m.ceilingUnit && m.ceilingUnit !== 'G' ? `<br><b>天井はゲーム数ではなく${esc(m.ceilingUnit)}で決まる機種。</b>${m.ceilingGApprox ? `資料の換算（1G≒1.5${esc(m.ceilingUnit)}）で天井を約${m.ceilingGApprox}G${m.ceilingResetGApprox ? `（設定変更時 約${m.ceilingResetGApprox}G）` : ''}として計算した目安。${esc(m.ceilingUnit)}の貯まり方で大きくずれる。` : 'いまのゲーム数での計算は目安。'}`
+      : !m.avgGain ? (gainStats().norm.n ? `<br>平均獲得枚数は資料になく、自分の記録（${gainStats().norm.n}件）の平均を入れた。` : '<br>平均獲得枚数は資料で確かめられなかった。下の「獲得枚数を記録」で自分の実戦から出すか、自分で入れてから見てください。') : '';
+    const ctr = m.ceilingCounter ? `<br><b>いまのゲーム数に入れるのは：${esc(m.ceilingCounter)}</b>` : '';
+    const mixTxt = m.ceilingResetMix ? `<br>設定変更時は天井が抽選（${m.ceilingResetMix.map((c) => `${c.G}G ${c.w}%`).join('・')}）。「朝一で設定変更」にチェックすると、いまのゲーム数より先の天井だけで混ぜて計算する。` : '';
+    const pcTxt = Array.isArray(m.pCeil) ? `<br>天井の計算の当たり確率は、天井がリセットされる当たり（ST）の 1/${m.pCeil[0]}（設定1）を使う。` : '';
+    $('sm-note').innerHTML = `<p class="machine-key">天井 <b>${m.ceilingG ?? '—'}</b>${esc(m.ceilingUnit || 'G')}${m.ceilingResetG ? `（朝一 <b>${m.ceilingResetG}</b>G）` : ''}　初当たり <b>1/${m.p1 ?? '—'}</b>　コイン持ち <b>${m.coin50 ?? '—'}</b>G${mark(m)}</p>` +
+      `${ctr || mixTxt || pcTxt || unitWarn ? `<p class="note">${(ctr + mixTxt + pcTxt + unitWarn).replace(/^<br>/, '')}</p>` : ''}` +
+      `<details class="memo"><summary>この機種の資料メモ</summary><p>${esc(m.maker)}${m.released ? '・' + esc(m.released) : ''}${m.ceilingNote ? '<br>天井：' + esc(m.ceilingNote) : ''}${m.note ? '<br>' + esc(m.note) : ''}<br>${srcLinks(m)}</p></details>`;
+    renderAll();
+  };
+  const km = MACHINES.slot.filter((m) => m.kind !== 'pachinko' && Array.isArray(m.pBySetting));
+  $('km').innerHTML = '<option value="">（手で入れる）</option>' + km.map((m, i) => `<option value="${i}">${esc(m.name)}${mark(m)}</option>`).join('');
+  $('km').onchange = () => {
+    const m = km[$('km').value];
+    if (!m) { const kp = SETTINGS.map((_, i) => $('kp' + i).value); $('km-note').textContent = ''; buildSetTable(); kp.forEach((x, i) => ($('kp' + i).value = x)); $('k1n').value = 'ボーナス'; $('k2n').value = '小役'; $('k3n').value = ''; $('kcoin').value = ''; renderAll(); return; }
+    const kMulti = Array.isArray(m.pBB) && Array.isArray(m.pRB);
+    if (m.coin50 > 0) $('kcoin').value = m.coin50; else $('kcoin').value = '';
+    SETTINGS.forEach((_, i) => {
+      $('ka' + i).value = kMulti ? m.pBB[i] : m.pBySetting[i] > 1 ? m.pBySetting[i] : '';
+      $('kr' + i).value = m.payout && m.payout[i] > 0 ? m.payout[i] : '';
+      $('kb' + i).value = kMulti ? m.pRB[i] : ''; $('kc' + i).value = kMulti && m.pGrape ? m.pGrape[i] : ''; // 要素2・3は、ない機種では自分で入れる（例の数字を残さない）
+    });
+    $('k1').value = ''; $('k2').value = ''; $('k3').value = ''; $('kN').value = ''; $('kbb').value = ''; $('krb').value = '';
+    $('k1n').value = kMulti ? 'BIG' : m.type === 'ノーマル' ? 'ボーナス合算' : '初当たり';
+    $('k2n').value = kMulti ? 'REG' : ''; $('k3n').value = kMulti && m.pGrape ? 'ぶどう' : '';
+    if (m.coin50) $('kgph').value = 700;
+    const miss = SETTINGS.filter((_, i) => !(m.pBySetting[i] > 1));
+    const how = kMulti ? 'カウンターのBIG・REGの回数と、通常時のゲーム数を入れるだけ。REGの確率に設定の差が大きいので、BIGとREGを分けて見ます。ぶどうを数えていれば「ほかの数え方」の要素3へ。'
+      : m.type === 'ノーマル' ? 'カウンターのBIG・REGの回数と、通常時のゲーム数を入れるだけ（合算で見ます）。'
+      : '「ほかの数え方」を開いて、要素1に初当たりの回数を入れる。';
+    $('km-note').innerHTML = `<p class="note"><b>${how}</b>${miss.length ? `設定${miss.join('・')}は資料に数字がないので外して計算します。` : ''}</p>` +
+      `<details class="memo"><summary>この機種の資料メモ</summary><p>${esc(m.maker)}${mark(m)}。設定ごとの${m.type === 'ノーマル' ? 'ボーナス' : '初当たり'}確率と機械割は資料の値。${m.pGrapeAlt ? 'ぶどうの確率は資料で少し食い違う。' : ''}${m.note ? '<br>' + esc(m.note) : ''}<br>${srcLinks(m)}</p></details>`;
+    if (!kMulti && m.type !== 'ノーマル') document.querySelector('#set .memo').open = true;
+    renderAll();
+  };
+}
+function slotMachine() { return MACHINES.slot.filter((m) => m.kind !== 'pachinko')[$('sm').value]; }
+// 獲得枚数の記録（機種ごと・この端末だけ）：[{w: 枚数, c: 天井なら1}]
+const glog = { get() { try { return JSON.parse(localStorage.getItem('ps-gain') || '{}'); } catch (e) { return {}; } }, set(o) { try { localStorage.setItem('ps-gain', JSON.stringify(o)); return true; } catch (e) { return false; } } };
+const slotKey = () => (slotMachine() ? slotMachine().name : '（手で入れた台）');
+function gainStats() {
+  const xs = glog.get()[slotKey()] || [];
+  return { norm: Calc.logStats(xs.filter((x) => !x.c).map((x) => x.w)), ceil: Calc.logStats(xs.filter((x) => x.c).map((x) => x.w)) };
+}
+function showGain() {
+  const g = gainStats(), f = (x) => Math.round(x).toLocaleString('ja-JP');
+  $('lw-target').textContent = `記録先：${slotKey()}（上で選んだ機種）`;
+  const a = g.norm.n ? `通常の当たり ${g.norm.n}件・平均 ${f(g.norm.mean)}枚${g.norm.n >= 2 ? `（95%の幅 ${f(g.norm.lo)}〜${f(g.norm.hi)}）` : ''}` : '通常の当たりの記録なし';
+  const b = g.ceil.n ? `天井 ${g.ceil.n}件・平均 ${f(g.ceil.mean)}枚` : '天井の記録なし';
+  $('lw-stats').textContent = `${a}／${b}${g.norm.n && g.norm.n < 10 ? '。10件までは平均が不確か' : ''}`;
+}
+$('lw-add').addEventListener('click', () => {
+  const w = num('lw');
+  if (!(w >= 0)) return;
+  const all = glog.get(), k = slotKey();
+  (all[k] = all[k] || []).push({ w, c: $('lceil').checked ? 1 : 0 });
+  glog.set(all);
+  $('lw').value = ''; $('lceil').checked = false;
+  showGain(); renderAll();
+});
+$('lw-undo').addEventListener('click', () => {
+  const all = glog.get(), k = slotKey();
+  if (all[k] && all[k].length) { all[k].pop(); glog.set(all); }
+  showGain(); renderAll();
+});
+$('lw-use').addEventListener('click', () => {
+  const g = gainStats();
+  if (g.norm.n) $('W0').value = Math.round(g.norm.mean);
+  if (g.ceil.n) $('W1').value = Math.round(g.ceil.mean);
+  renderAll();
+});
+
+// ＋／− ボタン（data-for の入力に足す）
+document.querySelectorAll('.steps').forEach((box) => box.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (box.dataset.set) {
+    $(box.dataset.set).value = b.dataset.v;
+    if (box.dataset.set === 'pb') { const one = Number(b.dataset.v) >= 500, x = num('xch'); if (one && !(x >= 100)) $('xch').value = 112; if (!one && x >= 100) $('xch').value = 28; }
+    renderAll(); return;
+  }
+  if (!box.dataset.for || !(b.dataset.d || b.dataset.reset)) return;
+  const el = $(box.dataset.for);
+  if (b.dataset.reset) { $('ry').value = 0; $('rs0').value = $('rs1').value; rlogSet([]); $('R').value = ''; $('rmsg').textContent = '測り直します（前の台の回転率は消しました）。いまの総回転数を打ち始めにしました。1,000円を使い切るたびに「いまの総回転数」を入れて「1,000円使い切った」。'; }
+  else el.value = Math.max(0, (parseFloat(el.value) || 0) + Number(b.dataset.d));
+  renderAll();
+}));
+// 1,000円ごとの区切り（打ち始めからの累計 {y: 使った円, s: 回った数}）。台のムラを測るのに使う。打ち始めの総回転数が変わったら消す
+let curPY = null;
+const rlogKey = () => `${$('rs0').value}|${$('pm').value}|${today()}`; // 打ち始めの総回転数・機種・日付が同じときだけ同じ測定
+function rlogGet() { try { const o = JSON.parse(localStorage.getItem('ps-rlog') || '{}'); return o.key === rlogKey() ? o.pts || [] : []; } catch (e) { return []; } }
+function rlogSet(pts) { try { localStorage.setItem('ps-rlog', JSON.stringify({ key: rlogKey(), pts })); } catch (e) {} }
+function rSegs() { return Calc.segsFromPts(rlogGet()); }
+// 打ち間違えた区切りを1つ戻す（使った金額も1つ前の区切りに戻す）
+$('rundo').addEventListener('click', () => {
+  const pts = rlogGet();
+  if (!pts.length) { $('rmsg').textContent = '取り消す区切りがありません。'; return; }
+  pts.pop(); rlogSet(pts);
+  const last = pts[pts.length - 1];
+  $('ry').value = last ? last.y : 0;
+  if (last && Number.isFinite(num('rs0'))) $('rs1').value = num('rs0') + last.s;
+  if (!last) $('R').value = '';
+  renderAll();
+  $('rmsg').textContent = `最後の区切りを取り消しました（区切り${pts.length}回）。いまの総回転数を入れ直して区切ってください。`;
+});
+$('rseg').addEventListener('click', () => {
+  const a = num('rs0'), b = num('rs1');
+  if (!Number.isFinite(a) || !Number.isFinite(b)) { $('rmsg').textContent = '打ち始めの総回転数と、いまの総回転数を入れてから押してください。'; return; }
+  const pts = rlogGet(), last = pts[pts.length - 1] || { y: 0, s: 0 };
+  if (b - a < last.s) { $('rmsg').textContent = 'いまの総回転数が前の区切りより小さい。数字を確かめてください（前の区切りを打ち間違えたなら「最後の区切りを取り消す」）。'; return; }
+  // 打ち間違い（桁の入れ違いなど）を区切りにしないよう、極端に多いときは確かめる
+  const segNow = b - a - last.s, prev = Calc.segsFromPts(pts).map((x) => x.s / x.m).sort((p, q) => p - q);
+  const med = prev.length >= 2 ? prev[Math.floor(prev.length / 2)] : null;
+  const lim = 60 * ((num('pb') > 0 ? num('pb') : 250) / 250); // 4円（250玉）で60回転、1円（1,000玉）なら240回転を上限の目安に
+  if ((segNow > lim || (med && segNow > med * 2.5)) && !confirm(`この1,000円で${segNow}回転？（多すぎるので打ち間違いでないか確かめて。間違いなら「キャンセル」）`)) { $('rmsg').textContent = 'いまの総回転数を確かめて入れ直してください。'; return; }
+  // 1回も回らなかった1,000円も本当のデータ（捨てると回転率を甘く見る）。入れ忘れでないかだけ確かめる
+  if (b - a === last.s && !confirm('この1,000円で1回も回らなかった？（いまの総回転数を入れ忘れていたら「キャンセル」）')) { $('rmsg').textContent = 'いまの総回転数を入れてから押してください。'; return; }
+  const y = (num('ry') > 0 ? num('ry') : 0) + 1000;
+  pts.push({ y, s: b - a }); rlogSet(pts);
+  $('ry').value = y;
+  renderAll();
+});
+// 回転率の測定：（いま−打ち始め）÷（使った金額÷1,000）。出たら「1,000円あたりの回転数」に入れる
+function measure() {
+  const a = num('rs0'), b = num('rs1'), y = num('ry');
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !(y > 0)) return;
+  if (b - a < 0) { $('rmsg').textContent = 'いまの総回転数が打ち始めより小さい。数字を確かめてください（大当たりで総回転数が0に戻る台もある）。'; return; }
+  const sg = rSegs();
+  // 区切りがあれば区切りの合計で（最後の区切りのあとに回した分や、大当たり後の持ち玉の回転は入れない）
+  const useSeg = sg.length > 0, sS = sg.reduce((q, x) => q + x.s, 0), sM = sg.reduce((q, x) => q + x.m, 0);
+  const spins = useSeg ? sS : b - a, yy = useSeg ? sM * 1000 : y;
+  const rate = spins / (yy / 1000);
+  $('R').value = rate.toFixed(1);
+  const extra = useSeg && b - a - sS > 0 ? `。最後の区切りのあとの${b - a - sS}回転は、その1,000円を使い切って区切るまで入れていない` : '';
+  const med = sg.length >= 4 ? [...sg.map((x) => x.s / x.m)].sort((p, q) => p - q)[Math.floor(sg.length / 2)] : null;
+  const odd = med ? sg.map((x, i) => ({ i, r: x.s / x.m })).filter((x) => x.r > med * 1.6) : [];
+  const oddTxt = odd.length ? `。区切り${odd.map((x) => x.i + 1).join('・')}回目だけ極端に多い（大当たり後の持ち玉・時短の回転が入っていないか確かめて、入っていたら測り直す）` : '';
+  const segTxt = sg.length ? `。区切り${sg.length}回（1,000円ごと：${sg.slice(-8).map((x) => Math.round(x.s / x.m)).join('・')}${sg.length > 8 ? '…' : ''}）` : '';
+  $('rmsg').textContent = `${spins}回転 ÷ ${(yy / 1000).toLocaleString('ja-JP')}千円 ＝ 1,000円あたり ${rate.toFixed(1)}回転（下の計算に入れました）${segTxt}${oddTxt}${extra}${yy < 5000 ? '。5,000円ほど測るまではブレが大きい' : ''}${sg.length < 3 ? '。1,000円ごとに区切るとムラも測れる' : ''}`;
+}
+// BB＋RB を要素1に
+let kTimer = null;
+// BIG・REG（・ぶどう）を分けて入れているか：表の要素名で決める（機種を選び直しても状態が残らない）
+const isMulti = () => $('k1n').value === 'BIG' && $('k2n').value === 'REG';
+function bbrb() {
+  const bb = num('kbb'), rb = num('krb');
+  if (!(Number.isFinite(bb) || Number.isFinite(rb))) return;
+  if (isMulti()) { $('k1').value = bb || 0; $('k2').value = rb || 0; $('k1n').value = 'BIG'; $('k2n').value = 'REG'; }
+  else { $('k1').value = (bb || 0) + (rb || 0); $('k1n').value = 'ボーナス合算'; }
+}
+document.querySelectorAll('[data-prior]').forEach((b) => b.addEventListener('click', () => {
+  b.dataset.prior.split(',').forEach((x, i) => ($('kp' + i).value = x));
+  renderAll();
+}));
+// 収支記録（この端末だけ）：[{d: 日付, m: 機種, ev: 期待値, res: 実収支}]
+const jstore = { get() { try { return JSON.parse(localStorage.getItem('ps-journal') || '[]'); } catch (e) { return []; } }, set(o) { try { localStorage.setItem('ps-journal', JSON.stringify(o)); return true; } catch (e) { return false; } } };
+let jDeleted = null;
+function renderJournal() {
+  const js = jstore.get();
+  const evS = js.reduce((a, j) => a + j.ev, 0), resS = js.reduce((a, j) => a + j.res, 0);
+  $('j-n').textContent = `${js.length}回`;
+  $('j-ev').textContent = js.length ? yen(evS) : '—';
+  $('j-res').textContent = js.length ? yen(resS) : '—';
+  $('j-luck').textContent = js.length ? yen(resS - evS) : '—';
+  if (!js.length) $('j-verdict').textContent = '';
+  else if (evS >= 0) setV($('j-verdict'), 'good', `台選びはプラス（期待値の合計 ${yen(evS)}）`);
+  else setV($('j-verdict'), 'bad', '期待値の合計がマイナス：台選びを見直す');
+  $('j-list').innerHTML = js.length ? '<table class="tbl"><tr><th>日付・機種</th><th>期待値</th><th>収支</th><th></th></tr>' +
+    js.map((j, i) => ({ j, i })).reverse().map(({ j, i }) => `<tr><td>${esc(j.d)}<br>${esc(j.m)}</td><td>${yen(j.ev)}</td><td>${yen(j.res)}</td><td><button type="button" class="btn ghost" data-jdel="${i}">消す</button></td></tr>`).join('') + '</table>'
+    : '<p class="note">まだ記録なし。</p>';
+}
+$('j-list').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-jdel]'); if (!b) return;
+  const js = jstore.get(), i = Number(b.dataset.jdel);
+  jDeleted = { i, j: js[i] };
+  js.splice(i, 1); jstore.set(js);
+  $('j-undo').hidden = false;
+  $('j-msg').textContent = `${jDeleted.j.d} ${jDeleted.j.m} の記録を消しました。`;
+  renderJournal();
+});
+$('j-undo').addEventListener('click', () => {
+  if (!jDeleted) return;
+  const js = jstore.get(); js.splice(jDeleted.i, 0, jDeleted.j); jstore.set(js);
+  jDeleted = null; $('j-undo').hidden = true; $('j-msg').textContent = '戻しました。';
+  renderJournal();
+});
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+$('jd').value = today();
+$('j-add').addEventListener('click', () => {
+  const ev = num('jev'), res = num('jres');
+  if (!Number.isFinite(ev) || !Number.isFinite(res)) { $('j-msg').textContent = '期待値と実際の収支を入れてください。'; return; }
+  const js = jstore.get();
+  js.push({ d: $('jd').value || today(), m: $('jm').value.trim() || '（機種名なし）', ev: $('jevs').value === '-' ? -ev : ev, res: $('jress').value === '-' ? -res : res });
+  $('j-msg').textContent = jstore.set(js) ? '記録しました。' : 'このブラウザでは保存できません（プライベートモードなど）。';
+  $('jev').value = ''; $('jres').value = ''; $('jm').value = '';
+  renderJournal();
+});
+document.querySelectorAll('[data-journal]').forEach((b) => b.addEventListener('click', () => {
+  const t = b.dataset.journal, sel = $(t === 'pachi' ? 'pm' : 'sm');
+  $('jm').value = sel.value === '' ? '' : sel.options[sel.selectedIndex].text.replace(/（[^（）]*）$/, '');
+  const measured = t === 'pachi' && lastEV.pachiSpins > 0 && Number.isFinite(lastEV.pachiSpin);
+  const ev = measured ? lastEV.pachiSpin * lastEV.pachiSpins : lastEV[t];
+  if (Number.isFinite(ev)) { $('jevs').value = ev < 0 ? '-' : '+'; $('jev').value = Math.round(Math.abs(ev)); }
+  $('jd').value = today();
+  showTab('log');
+  $('j-msg').textContent = t === 'pachi' ? (measured ? (lastEV.pachiSeg ? `機種と、1,000円ごとに区切って現金で回した${lastEV.pachiSpins}回転ぶんの期待値を入れました（持ち玉で回した分は入っていないので、打ったなら足して直す）。` : `機種と、測った${lastEV.pachiSpins}回転ぶんの期待値を入れました（時短・確変中の回転が入っていたら、その分を引いて直す）。`) : '機種と、打つ時間ぶんの見込みの期待値を入れました。実際に打った時間に合わせて直してください。') : '機種と期待値を入れました。打ち終わったら実際の収支を入れて「記録する」。';
+}));
+// このタブの数字を初期値に戻す
+let DEFAULTS = {};
+$('preset-reset').addEventListener('click', () => {
+  (fields[tab] || []).forEach((f) => { if ($(f)) $(f).value = DEFAULTS[f] ?? ''; });
+  const pick = { pachi: 'pm', slot: 'sm', set: 'km' }[tab];
+  if (pick) { $(pick).value = ''; $(pick + '-note').textContent = ''; }
+  if (tab === 'slot') { $('sreset').checked = false; $('sreset-box').hidden = true; }
+  if (tab === 'set') { buildSetTable(); $('k1n').value = 'ボーナス'; $('k2n').value = '小役'; $('k3n').value = ''; }
+  if (tab === 'pachi') { curPY = null; rlogSet([]); $('rs0').value = ''; $('rs1').value = ''; $('ry').value = 0; $('R').value = ''; $('rmsg').textContent = '座ったら「打ち始めの総回転数」を入れる。1,000円を打ち切るたびに「いまの総回転数」を入れて、オレンジのボタンを押す。3回押すと判定が出ます。'; }
+  $('pmsg').textContent = '初期値に戻しました。';
+  renderAll();
+});
+// 朝一の設定変更：天井を短いほうに切り替える（変更されたか確かでなければ通常の天井で見る）
+$('sreset').addEventListener('change', () => {
+  const m = slotMachine();
+  if (m) {
+    const isG = (m.ceilingUnit || 'G') === 'G', gNorm = isG ? m.ceilingG : m.ceilingGApprox, gReset = isG ? m.ceilingResetG : m.ceilingResetGApprox;
+    if (gNorm) $('G').value = $('sreset').checked && gReset ? gReset : $('sreset').checked && m.ceilingResetMix ? Math.max(...m.ceilingResetMix.map((c) => c.G)) : gNorm;
+  }
+  renderAll();
+});
+// 演出（data/enshutsu.json を build.py が埋め込む）
+const ENSHUTSU = /*ENSHUTSU*/{"asOf": "2026-10-25", "note": "演出信頼度＝その演出が出た変動の大当たり(当選)期待度%。解析サイト値は各社の独自集計で目安。verified=2資料以上で一致、conflict=資料間で食い違い(trustAlt に別値)。trust 100 は確定演出。", "machines": [{"name": "e東京喰種", "kind": "pachinko", "items": [{"cat": "保留", "name": "青保留", "trust": 5, "desc": "通常時の保留変化。青はまだ低い", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "緑保留", "trust": 8, "desc": "緑も単体では弱い", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "紫保留", "trust": 33, "desc": "紫から本格的なチャンス", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "赤保留", "trust": 80, "desc": "通常時の赤は大チャンス", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "金保留", "trust": 90, "desc": "金はほぼ当たり", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "虹保留", "trust": 100, "premium": true, "desc": "RUSH突入大当り濃厚", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "保留", "name": "金木保留（鎖が切れる）", "trust": 100, "premium": true, "desc": "鎖が切れれば大当り濃厚（切れなければ約12%）", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "保留", "name": "眼帯の喰種保留変化（噛み付き）", "trust": 80, "trustAlt": null, "desc": "強パターンの値（弱は約16%）。弱強合算のトータルは約25%", "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "悲劇の襲来予告（強）", "trust": 81, "desc": "強パターンの値。通常パターンは約33%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "間違っているのはこの世界だ連続予告", "trust": 10, "desc": "発生時トータル。3回まで続けば約33%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "背景移行（精神世界）", "trust": 78, "verified": false, "desc": "摩天楼は約29%", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "変動開始ロゴフラッシュ（赤）", "trust": 68, "verified": false, "desc": "通常色なら約8%", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "月山マーベラス予告（金エフェクト）", "trust": 85, "verified": false, "desc": "最終色の値。紫約10%・赤約45%", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "喰種ZONE突入", "trust": 80, "verified": false, "desc": "突入時トータル。V-コン煽りなら約80%", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "喰MAXハンド落下（変動中）", "trust": 73, "desc": "変動中に落ちた時のトータル。SP発展時は約76%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "決意のマスク", "trust": 81, "desc": "発生時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "誘惑のリゼ予告", "trust": 60, "desc": "リーチ後の予告。発生時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "それはきっと“悲劇”だ予告", "trust": 75, "desc": "リーチ後の予告。発生時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "不殺の梟", "trust": 52, "desc": "発展時トータル。1図柄テンパイからなら約80%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "半赫者SP", "trust": 81, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "バトルSP（西尾）", "trust": 32, "desc": "バトルSPで最も高い。スクラッパー約22%・月山約25%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "エピソードリーチ（家族）", "trust": 51, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "エピソードリーチ（強敵）", "trust": 90, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "喰種クライマックスSP（ヤモリ）", "trust": 73, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "喰種クライマックスSP（亜門）", "trust": 93, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "当落でV-コントローラー出現", "trust": 100, "verified": false, "desc": "主要SPの最終当落でV-コンなら大当り濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "喰MAXハンド落下音が低音/高音", "trust": 100, "verified": false, "desc": "落下時の音が通常以外なら大当り濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "決意のマスク「僕は喰種だ」", "trust": 100, "verified": false, "desc": "セリフがこちらなら大当り濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "全回転", "trust": 100, "desc": "大当り濃厚", "trustAlt": null, "premium": true, "verified": false, "conflict": false}], "sources": ["https://1geki.jp/pachinko/e_tokyoghoul/21/", "https://chonborista.com/pachinko/bisty/230670", "https://pachiseven.jp/machines/7159/cutout/5"], "note": "通常時の値。RUSH中は保留赤約95%など別値。超デカ超一撃ver.は数値が大きく違うので混同しない（ぱちタウン5024は超デカ版）"}, {"name": "新世紀エヴァンゲリオン〜未来への咆哮〜", "kind": "pachinko", "items": [{"cat": "保留", "name": "赤保留", "trust": 91.0, "desc": "通常時の色保留で唯一の本命。青・緑は3%未満", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "警報保留（赤）", "trust": 32.0, "desc": "警報タイプの赤。紫は約2%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "初号機保留", "trust": 78.0, "desc": "特殊保留。振動保留も約77.5%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "違和感保留", "trust": 78.5, "desc": "形・大きさ・点滅周期の違和感はいずれも約78〜80%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "ロンギヌスの槍保留変化", "trust": 70.9, "desc": "発生時トータル。赤以上に変化する", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "虹保留", "trust": 100, "premium": true, "desc": "大当り＋IMPACT MODE濃厚", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "保留", "name": "点滅（強）保留", "trust": 100, "premium": true, "desc": "強い点滅なら大当り濃厚", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "予告", "name": "デバイス振動前兆（ロング）", "trust": 87.6, "desc": "カスタム無し時。ショートは約71%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "ステップアップ予告（金枠）", "trust": 38.8, "verified": false, "desc": "金枠が出た時のトータル。SU5で約67%", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "サイレント連続予告", "trust": 33.5, "verified": false, "desc": "発生時トータル", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "月背景", "trust": 63.3, "desc": "背景変化予告のチャンス背景", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "次回予告", "trust": 60.1, "desc": "発生時トータル。黒地に白文字なら濃厚", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "リーチ後背景（レイ）", "trust": 85.4, "desc": "リーチ後に背景がレイへ変化", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "発展率表示（赤90%）", "trust": 93.2, "verified": false, "desc": "図柄送りで表示される%が赤90", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "シンクロリーチ", "trust": 3.1, "verified": false, "desc": "発展時トータル。ほぼ発展待ち", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "弐号機VSイスラフェル", "trust": 7.2, "verified": false, "desc": "エヴァ系SPで最も低い", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "零号機VSレリエル", "trust": 10.2, "verified": false, "desc": "エヴァ系SP", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "初号機VSゼルエル", "trust": 34.8, "verified": false, "desc": "エヴァ系SPの本命。金カットインで6割超", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "ストーリーリーチ（VSアルミサエル）", "trust": 56.8, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "ストーリーリーチ（VSサハクィエル）", "trust": 65.2, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "最終号機リーチ", "trust": 70.5, "desc": "最終SP。金画ブレなら約9割", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "SOUND ONLY「ご苦労だった」", "trust": 100, "desc": "大当り濃厚。「約束の時は近い」はIMPACTまで濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "格納庫背景", "trust": 100, "desc": "零号機・四号機背景は大当り＋IMPACT濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "暴走入賞", "trust": 100, "verified": false, "desc": "大当り濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "全回転リーチ", "trust": 100, "verified": false, "desc": "10R大当り＋IMPACT MODE濃厚", "trustAlt": null, "premium": true, "conflict": false}], "sources": ["https://1geki.jp/pachinko/p_eva15roar/8/", "https://pachiseven.jp/machines/6414/cutout/5", "https://pachiseven.jp/machines/6414/cutout/6", "https://p-town.dmm.com/specials/2494/", "https://nana-press.com/kaiseki/machine/252/6213/"], "note": "2021年の通常版・ノーマルモードの値。2023年のSPECIAL EDITION(銀エヴァ)はリーチ信頼度が別物（例:最終号機80%）なので混同しない。エヴァ系SP各リーチの値は1gekiのみ"}, {"name": "P大海物語5", "kind": "pachinko", "items": [{"cat": "予告", "name": "魚群予告", "trust": 50, "desc": "カスタム「魚群期待度」既定時に約5割超。100%設定なら当たり確定", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "大泡予告", "trust": null, "desc": "数値非公開。通常の泡より大きいとチャンス", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "沈没船予告", "trust": 95.3, "verified": false, "desc": "発生時の値（パチ7のみ）", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "超背景予告", "trust": 20.8, "verified": false, "desc": "通常の超背景。BIG超背景は大当り濃厚", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "ウリンのぶるぶるチャンス", "trust": 52.8, "verified": false, "desc": "Σ型の順目から発展。当たれば確変濃厚（なな徹は『激アツ』）", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "タッチチャンス", "trust": 100, "trustAlt": null, "conflict": true, "verified": false, "desc": "パチ7は大当り濃厚、なな徹は『激アツ』止まり", "premium": false}, {"cat": "リーチ", "name": "珊瑚礁系リーチ", "trust": null, "desc": "数値非公開。珊瑚の位置が高いとアップ", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "黒潮系リーチ", "trust": null, "desc": "数値非公開。潮の流れが速いとアップ", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "マリンちゃんリーチ", "trust": null, "desc": "数値非公開。指差しの間隔が狭いと大幅アップ", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "クリスタルリーチ（連打）", "trust": 16.7, "verified": false, "desc": "クリスタルモードのリーチ。連打パターン", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "クリスタルリーチ（一撃）", "trust": 60.6, "verified": false, "desc": "一撃ボタンなら大チャンス", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "いかずちリーチ", "trust": 74.4, "verified": false, "desc": "発展時トータル（パチ7）。虹ボタンなら濃厚", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "プレミア", "name": "パールフラッシュ", "trust": 100, "desc": "盤面パール完成で確変大当り濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "BIGプレミアム（巨大化演出）", "trust": 100, "desc": "マリン・泡・魚群などが巨大化で確変濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "ビッグクラブSPリーチ", "trust": 100, "desc": "確変大当り濃厚の最強リーチ", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "プレミアム魚群（クジラッキー＆クジラブリー）", "trust": 100, "verified": false, "desc": "確変大当り濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "サム登場／ミスマリンちゃんカットイン", "trust": 100, "verified": false, "desc": "いずれも確変大当り濃厚", "trustAlt": null, "premium": true, "conflict": false}], "sources": ["https://pachiseven.jp/machines/6677/cutout/9", "https://pachiseven.jp/machines/6677/cutout/18", "https://nana-press.com/kaiseki/machine/497/13664/", "https://nana-press.com/kaiseki/machine/497/13672/", "https://1geki.jp/pachinko/p_oumi5/21/", "https://chonborista.com/pachinko/sanyo/178616"], "note": "海シリーズは解析サイトでも%の公開が少ない。数値はほぼパチ7のみで、なな徹は言葉（激アツ等）だけ。trust空欄は数値非公開。魚群はカスタムで期待度が変わる"}, {"name": "Pスーパー海物語IN沖縄6", "kind": "pachinko", "items": [{"cat": "予告", "name": "魚群予告", "trust": 50, "verified": false, "desc": "カスタム「魚群期待度」の既定は約5割。100%設定なら確定", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "泡予告", "trust": null, "desc": "数値非公開。SPリーチ発展のチャンス程度", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "大泡予告", "trust": null, "desc": "数値非公開。信頼度大幅アップ", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "シャコ貝保留→魚群", "trust": null, "verified": false, "desc": "貝から魚群なら当該で魚群濃厚", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "マリンインパクト予告（沖縄モード）", "trust": null, "desc": "数値非公開。リーチ後なら大幅アップ", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "レッツマンボウ（沖縄モード）", "trust": null, "desc": "数値非公開。高信頼度のゾーン演出", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "違和感演出（泡・魚群の遅れ）", "trust": null, "verified": false, "desc": "数値非公開。出現が遅れると超激アツ", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "マリンちゃんリーチ", "trust": null, "desc": "数値非公開。指差しの幅が狭いとチャンス", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "ワリンリーチ（沖縄モード）", "trust": null, "verified": false, "desc": "沖縄モードの専用SPで最も高い", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "リーチ", "name": "ジンベェSP", "trust": null, "desc": "数値非公開。巨大ジンベェの大チャンスリーチ", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "グラビア／ダイビングリーチ（美ら旅）", "trust": null, "verified": false, "desc": "美ら旅モードの高信頼度リーチ", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "プレミア", "name": "美らビスカス完成", "trust": 100, "desc": "ギミック完成の一発告知で確変大当り", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "魚群系プレミアム（超魚群・逆魚群など）", "trust": 100, "verified": false, "desc": "まばら・短い・逆・スローなど特殊な魚群", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "サム登場", "trust": 100, "verified": false, "desc": "SPリーチ中などに出ればプレミアム", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "ミスマリン全回転", "trust": 100, "verified": false, "desc": "全回転リーチ", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "クジラッキー＆クジラブリー", "trust": 100, "verified": false, "desc": "マリンインパクト等で登場するプレミアム", "trustAlt": null, "premium": true, "conflict": false}], "sources": ["https://pachiseven.jp/machines/7231/cutout/7", "https://pachiseven.jp/machines/7231/cutout/8", "https://pachiseven.jp/machines/7231/cutout/9", "https://pachiseven.jp/machines/7231/cutout/13", "https://1geki.jp/pachinko/p_spumioki6/39/", "https://nana-press.com/kaiseki/machine/1023/31882/"], "note": "沖海6（2025-10導入）は主要解析サイトでも演出%がほぼ非公開（言葉での強弱のみ）。trust空欄＝数値なし。えなこ版(PA)の蝶々予告%は別機種なので入れていない"}, {"name": "e Re:ゼロから始める異世界生活 鬼がかり2", "kind": "pachinko", "items": [{"cat": "保留", "name": "紫保留", "trust": 28.3, "desc": "保留変化の最終色が紫", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "赤保留", "trust": 54.8, "desc": "最終色が赤。五分強", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "金保留", "trust": 90.1, "desc": "最終色が金", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "剣鬼保留（変化成功）", "trust": 61.0, "desc": "特殊保留。変化に成功した時の値", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "徽章保留（入賞時）", "trust": 41.3, "desc": "入賞時に徽章。発光すれば確定", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "芋スタンプ保留", "trust": 60.2, "desc": "特殊保留", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "ゼロから保留", "trust": 79.5, "desc": "特殊保留。鬼ゼロからなら確定", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "連続予告", "trust": 29.7, "desc": "通常の連続予告", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "ゼロから始める連続予告", "trust": 50.2, "desc": "連続予告の上位版", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "鬼がかり連続予告", "trust": 96.4, "desc": "連続予告の最上位", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "禁書庫", "trust": 46.8, "desc": "ステージチェンジ系の先読み", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "レムぷる予告", "trust": 53.0, "desc": "先読み予告", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "ゼロから始める異世界ZONE", "trust": 80.7, "desc": "突入時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "群予告", "trust": 76.0, "desc": "発生時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "絶望スバル予告", "trust": 69.2, "desc": "発生時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "スバル大格言予告（金）", "trust": 80, "desc": "格言が金色の時", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "鬼がかり予告", "trust": 75, "desc": "発生時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "私の名前はただのエミリア予告", "trust": 76, "desc": "リーチ後の大チャンス予告", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "スペシャルボタン", "trust": 81, "desc": "特殊ボタン出現時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "鬼がかってますね予告", "trust": 98, "desc": "ほぼ当たり", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "扉渡りチャンス", "trust": 20, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "絶望バトルSP", "trust": 27.0, "desc": "vsペテルギウスなら約50%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "白鯨攻略戦リーチ", "trust": 30, "desc": "白鯨前夜を経由すると約54%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "ストーリーSP", "trust": 65, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "鬼がかったやり方SP", "trust": 75.0, "desc": "vsウルガルム約89%。チャンスアップで確定", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "青保留・鬼熱保留・虹保留", "trust": 100, "desc": "青は色順に反するプレミアで確定", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "突鬼予告", "trust": 100, "desc": "約3000発大当り＋RUSH濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "ただそれだけの物語SP", "trust": 100, "desc": "約3000発大当り＋RUSH濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}], "sources": ["https://1geki.jp/pachinko/e_re0_oni2/21/", "https://nana-press.com/kaiseki/machine/1243/39095/"], "note": "通常時・ノーマルカスタムの値。1gekiとなな徹で全項目一致（同じ調査元の可能性あり）。RUSH中は別表"}, {"name": "e牙狼12 黄金騎士 極限", "kind": "pachinko", "items": [{"cat": "保留", "name": "青保留", "trust": 5, "desc": "保留変化の最終色。回転保留は約2%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "緑保留", "trust": 8, "desc": "緑まではほぼ期待薄", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "赤保留", "trust": 60, "desc": "通常の色保留の最上位", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "牙狼剣保留", "trust": 40, "desc": "特殊保留", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "GARO保留（赤）", "trust": 81, "desc": "特殊保留。虹なら確定", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "保留", "name": "牙狼斬馬剣保留", "trust": 81, "desc": "轟天いななき成功でも変化", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "C.F.O.G.先読み", "trust": 78, "desc": "先読み段階での発生時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "騎士と剣の間（背景先読み）", "trust": 19, "desc": "牙狼SP以上への発展が濃厚", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "実写カット停止（轟天）", "trust": 50, "desc": "牙狼闇＆轟天音なら約70%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "牙狼連続予告（轟天音まで）", "trust": 50, "desc": "牙狼翔だけなら約17%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "オープニング予告", "trust": 53, "desc": "トータル。赤文字（チャンス）は約72%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "牙狼フラッシュ予告（赤）", "trust": 66, "desc": "白約10%・緑約35%。虹は確定", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "Gタッチ「激アツ」", "trust": 90, "desc": "タッチ演出で激アツ表示", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "ふりもの予告（魔天使）", "trust": 70, "desc": "金は約20%。英霊なら確定", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "次回予告（灼滅）", "trust": 79, "desc": "リーチ後予告。戯滅82・穹滅85・爆雷89%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "C.F.O.G.（リーチ後・赤）", "trust": 60, "desc": "緑は約23%。V字なら確定", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "楽曲SPリーチ", "trust": 6, "desc": "発展時トータル。3曲目まで行けば約41%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "牙狼剣舞SPリーチ", "trust": 10, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "駆動SPリーチ", "trust": 20, "desc": "牙狼剣一撃なら約50%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "牙狼SP「心滅ゼン」", "trust": 21, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "牙狼SP「心滅ギガ」", "trust": 24, "desc": "発展時トータル", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "牙狼SP「心滅ガイ」", "trust": 45, "desc": "牙狼SPで最も高い", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "リーチ", "name": "雨宮SP「鵺」", "trust": 78, "desc": "最上位SP。当落が牙狼剣なら約96%", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "逆エンブレム保留・GARO保留（虹）", "trust": 100, "desc": "大当り濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "次回予告「幸福」", "trust": 100, "desc": "大当り濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "C.F.O.G.／鎧召還のV字", "trust": 100, "desc": "大当り濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "当落で牙狼斬馬剣", "trust": 100, "verified": false, "desc": "SPの当落分岐で斬馬剣なら濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "サンセイフラッシュ・陰我消滅ランプ", "trust": 100, "verified": false, "desc": "大当り濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "全回転リーチ", "trust": 100, "desc": "大当り濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}], "sources": ["https://1geki.jp/pachinko/e_garo12/22/", "https://1geki.jp/pachinko/e_garo12/2/", "https://chonborista.com/pachinko/sansei/237054/", "https://pachiseven.jp/machines/7219/cutout/8"], "note": "通常時の値。1geki・ちょんぼりすた・パチ7で一致（次回予告・C.F.O.G.はパチ7とも一致）"}, {"name": "eフィーバー妖怪ウォッチ", "kind": "pachinko", "items": [], "sources": ["https://pachiseven.jp/machines/7453", "https://p-town.dmm.com/machines/5081"], "note": "未公開（2026-10-25時点）。導入予定2026-11-02（ぱちタウンは10月予定と表記）。PVのみ公開で、解析サイトの演出信頼度はまだ出ていない。※data/slot.json に入っているがパチンコ機"}, {"name": "スマスロ 北斗の拳", "kind": "slot", "items": [{"cat": "予告", "name": "連続演出 ウイグルバトル", "trust": 49.4, "verified": false, "desc": "勝てばBB。値はなな徹のみ（定義は勝利期待度）", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "連続演出 デビルリバースバトル", "trust": 90.8, "verified": false, "desc": "勝利期待度（なな徹のみ）", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "連続演出 ジャギバトル", "trust": 99.4, "verified": false, "desc": "ジャギステージ専用。何の確率か資料ではっきりしない（なな徹のみ）", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "画面ひび割れ（赤拳）", "trust": 95.4, "verified": false, "desc": "激アツ演出（なな徹のみ）", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "お前はもう死んでいるカウントダウン", "trust": null, "desc": "大チャンス。数字を残して告知なら北斗揃い期待", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "擬似連（ゴンズ／メッセンジャー）", "trust": null, "desc": "続くほどチャンス。4G目まで続けば大チャンス", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "キャラリンフラッシュ", "trust": null, "verified": false, "desc": "大チャンス。「アタ」ボイスでさらにアップ", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "小役入賞LED 虹", "trust": null, "verified": false, "desc": "大チャンス", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "その他", "name": "ジャギステージ", "trust": null, "desc": "天国滞在に期待。連続演出発展で激アツ", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "その他", "name": "ラオウステージ", "trust": null, "desc": "本前兆に期待。ラオウと出会えばBB", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "その他", "name": "北斗カウンタ非点灯時の連続演出", "trust": null, "verified": false, "desc": "レア役なしで連続演出なら激アツ", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "プレミア", "name": "アミバ／でかいババアバトル", "trust": 100, "verified": false, "desc": "発展した時点で勝利濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "前兆32G丁度でBB当選", "trust": 100, "verified": false, "desc": "北斗揃い（継続率84%以上）濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "「赤7を狙え」で赤7が外れる", "trust": 100, "verified": false, "desc": "北斗揃い濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "その他", "name": "ランプ色の矛盾", "trust": null, "premium": false, "desc": "天国モード以上確定（BB当選ではない）", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "その他", "name": "南斗最後の将（時計回り）", "trust": null, "verified": false, "desc": "通常モード以上濃厚（モード示唆）", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "その他", "name": "BB中 雲が流れる", "trust": null, "premium": true, "verified": false, "desc": "バトル継続確定", "trustAlt": null, "conflict": false}, {"cat": "その他", "name": "BB中 トキのパンチ避け／百裂拳ヒット", "trust": null, "verified": false, "desc": "継続率84%以上を示唆", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "その他", "name": "獲得枚数表示 666枚", "trust": null, "verified": false, "desc": "設定6濃厚の示唆（456枚は設定示唆）", "trustAlt": null, "premium": false, "conflict": false}], "sources": ["https://1geki.jp/slot/s_sma_hokutonoken/57/", "https://1geki.jp/slot/s_sma_hokutonoken/56/", "https://1geki.jp/slot/s_sma_hokutonoken/41/", "https://nana-press.com/kaiseki/machine/514/15597/", "https://nana-press.com/kaiseki/machine/514/14420/", "https://p-town.dmm.com/specials/2929"], "note": "スロットは演出の%公開が少なく、ほとんどが「チャンス/大チャンス/濃厚」の言葉だけ。trust空欄＝数値なし。%はなな徹のみで照合できず"}, {"name": "スマスロ 甲鉄城のカバネリ 海門決戦", "kind": "slot", "items": [{"cat": "その他", "name": "1・2周期目のボーナス期待度", "trust": 33, "verified": false, "desc": "各周期で約33%以上（全設定共通・なな徹）", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "その他", "name": "150G以内の初当り", "trust": 52, "desc": "CZと周期を合わせて52%以上。300G以内なら77%以上", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "その他", "name": "海門レベル Lv.6", "trust": 89, "verified": false, "desc": "レベル表示別のボーナス期待度。Lv.5以下は数値なし", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "周期アイコンに赤い蝶が止まる", "trust": null, "desc": "本前兆の期待度アップ", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "金セリフ／激熱告知／次回予告", "trust": null, "desc": "初当り濃厚級。エピソードボーナス期待大", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "私はカバネリ演出", "trust": null, "desc": "最終防衛区域で出れば大チャンス", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "予告", "name": "黒枠エフェクト（周期前兆中）", "trust": null, "verified": false, "desc": "激アツ。青枠はリプレイ対応で期待度アップ", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "UIルーレット「激熱」", "trust": null, "verified": false, "desc": "対応役不問で本前兆期待度大幅アップ", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "予告", "name": "会話演出 深雪→景之（白）", "trust": null, "verified": false, "desc": "本前兆期待度大幅アップ", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "その他", "name": "ST中 ステップアップ演出", "trust": 50, "verified": false, "desc": "ST中のチャンス目出現期待度。戦況演出は約45%", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "その他", "name": "ST中 会話演出の赤セリフ", "trust": null, "verified": false, "desc": "複合チャンス目かボーナス濃厚", "trustAlt": null, "premium": false, "conflict": false}, {"cat": "プレミア", "name": "赤い蝶が周期アイコンをスルー", "trust": 100, "desc": "本前兆（エピソードボーナス）濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "連続演出中の複合チャンス目", "trust": 100, "verified": false, "desc": "ボーナス当選濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "連続演出中のオールスター目", "trust": 100, "verified": false, "desc": "エピソードボーナス濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "海門レベル Lv.7", "trust": 100, "verified": false, "desc": "ボーナス確定", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "PUSHボタンの告知音", "trust": 100, "verified": false, "desc": "リール停止後PUSHで告知音なら当選", "trustAlt": null, "premium": true, "conflict": false}], "sources": ["https://nana-press.com/kaiseki/machine/1097/35421/", "https://nana-press.com/kaiseki/machine/1097/35411/", "https://pachiseven.jp/machines/7326/cutout/6", "https://pachiseven.jp/machines/7326/cutout/1013"], "note": "スロットのため演出%の公開は少なく、言葉での強弱が中心。trust空欄＝数値なし。ST中の%は「チャンス目出現期待度」でボーナス期待度ではない"}, {"name": "マイジャグラーV", "kind": "slot", "items": [{"cat": "その他", "name": "GOGO!ランプ点灯（通常）", "trust": 100, "premium": false, "desc": "ボーナス確定（BIGかREGかは揃えるまで不明）", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "その他", "name": "先告知（レバーON〜停止前）", "trust": 100, "premium": false, "desc": "ボーナス確定。告知の約25%がこちら", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "その他", "name": "後告知（第3停止ボタンを離す）", "trust": 100, "premium": false, "desc": "ボーナス確定。告知の約75%がこちら", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "その他", "name": "単チェリー・中段チェリー", "trust": null, "desc": "ボーナス濃厚の目（チェリー同時当選）", "trustAlt": null, "premium": false, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "トラっぴタッチ", "trust": 100, "desc": "ランプにトラっぴ出現でBIG確定。肉球タッチで演出", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "クリスタルGOGO!", "trust": 100, "desc": "GOGO!がクリスタル調。BIG濃厚のプレミア", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "ネオンGOGO!", "trust": 100, "desc": "ギザギザがネオン風に光る。BIG濃厚", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "CHANCE／ギザギザ／GOGO!だけ色変化", "trust": 100, "verified": false, "desc": "一部だけ色が変わる点灯。BIG濃厚", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "ステップアップ点灯", "trust": 100, "desc": "CHANCE→ギザギザ→GOGO!の順に点く", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "肉球瞬き（レバーON）", "trust": 100, "desc": "肉球が一瞬オレンジに点滅", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "通常点灯後の肉球タッチでランプ変化", "trust": 100, "verified": false, "desc": "裏ボタン。変化かトラっぴ出現でBIG", "trustAlt": null, "premium": true, "conflict": false}, {"cat": "プレミア", "name": "角チェリー＋告知なしで肉球タッチ", "trust": 100, "verified": false, "desc": "裏ボタン。プレミアが出ればBIG", "trustAlt": null, "premium": true, "conflict": false}], "sources": ["https://p-town.dmm.com/machines/4029", "https://1geki.jp/slot/s_myj5/", "https://p-town.dmm.com/specials/2268"], "note": "ジャグラーはGOGO!ランプ点灯＝ボーナス確定なので信頼度ではなく「何が確定するか」。プレミア点灯は基本BIG濃厚。%（出現率）はどの資料にもない"}, {"name": "ネオアイムジャグラーEX", "kind": "slot", "items": [{"cat": "その他", "name": "GOGO!ランプ点灯（通常）", "trust": 100, "premium": false, "desc": "ボーナス確定（BIGかREGかは揃えるまで不明）", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "その他", "name": "先告知／後告知", "trust": 100, "premium": false, "desc": "どちらもボーナス確定。割合は資料に記載なし", "trustAlt": null, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "先CHANCE点灯", "trust": 100, "desc": "レバーONでCHANCEだけ先に点く", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "CHANCEレインボー", "trust": 100, "desc": "CHANCEが虹色に点灯", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "GOGO!のみ点灯", "trust": 100, "desc": "CHANCEが消えたままGOGO!だけ点く", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "GOGO!遅れ／CHANCE遅れ", "trust": 100, "desc": "どちらかが遅れて点灯", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "遅れガコッ!", "trust": 100, "desc": "第3停止を離してから告知音が遅れて鳴る", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "ベコたん出現", "trust": 100, "desc": "告知キャラ。赤7テンパイ時の一部で出る", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "まろ吉出現", "trust": 100, "desc": "告知キャラ。中段チェリー停止時に出る", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "オっぽ＆チュー助出現", "trust": 100, "desc": "告知キャラ。BAR揃い時に出る", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "ツノっち／トラっぴ／コンたろ出現", "trust": 100, "desc": "告知キャラ。出る条件は未判明", "trustAlt": null, "premium": true, "verified": true, "conflict": false}, {"cat": "プレミア", "name": "レバーONファンファーレ・テンパイ矛盾・強ガコッ!・全無音", "trust": 100, "desc": "シリーズ共通の音系プレミア", "trustAlt": null, "premium": true, "verified": true, "conflict": false}], "sources": ["https://nana-press.com/kaiseki/machine/978/31569/", "https://1geki.jp/slot/s_nijex/47/"], "note": "ジャグラーはランプ＝ボーナス確定。プレミアは資料上「BIG濃厚」（なな徹）。キャラごとの確定役や出現率は2資料とも記載なし"}]}/*ENSEND*/;
+const ECATS = ['保留', 'リーチ', '予告', 'プレミア', 'その他'];
+let ecat = 'すべて';
+const tierOf = (x) => (x === null || x === undefined ? null : x >= 100 ? [4, '確定'] : x >= 80 ? [3, '激アツ'] : x >= 50 ? [2, 'チャンス'] : x >= 20 ? [1, 'そこそこ'] : [0, '低い']);
+function fillEns() {
+  const ms = ENSHUTSU.machines || [];
+  $('em').innerHTML = ms.length ? ms.map((m, i) => `<option value="${i}">${esc(m.name)}${(m.items || []).length ? '' : '（まだ数字なし）'}</option>`).join('') : '<option value="">（演出のデータはまだありません）</option>';
+  $('em').onchange = renderEns;
+  $('ecat').innerHTML = ['すべて', ...ECATS].map((c) => `<button type="button" data-c="${c}" aria-pressed="${c === ecat}">${c}</button>`).join('');
+  $('ecat').onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; ecat = b.dataset.c; $('ecat').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.c === ecat))); renderEns(); };
+  $('eq').addEventListener('input', renderEns);
+  $('e-legend').textContent = '色：低い（20%未満）・そこそこ（20〜49%）・チャンス（50〜79%）・激アツ（80%以上）・確定。';
+}
+function renderEns() {
+  const m = (ENSHUTSU.machines || [])[$('em').value];
+  if (!m) { $('elist').innerHTML = '<p class="note">機種の演出データを準備中。下の「演出の見方」は全機種共通。</p>'; $('em-note').textContent = ''; return; }
+  if (!(m.items || []).length) { $('em-note').textContent = ''; $('elist').innerHTML = `<p class="note">${esc(m.note || 'この機種の演出の数字はまだ出ていません。')}</p>`; return; }
+  const q = $('eq').value.trim();
+  const items = m.items.filter((it) => (ecat === 'すべて' || it.cat === ecat) && (!q || (it.name + (it.desc || '')).includes(q)));
+  const sources = (m.sources || []).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">資料${i + 1}</a>`).join('・');
+  $('em-note').innerHTML = `${m.note ? esc(m.note) + '<br>' : ''}${sources}`;
+  const groups = ECATS.map((c) => [c, items.filter((it) => it.cat === c).sort((a, b) => (b.trust ?? -1) - (a.trust ?? -1))]).filter(([, xs]) => xs.length);
+  $('elist').innerHTML = groups.length ? groups.map(([c, xs]) => `<h3>${c}</h3>` + xs.map((it) => {
+    const t = tierOf(it.premium && it.trust == null ? 100 : it.trust);
+    const val = it.trust == null ? (it.premium ? '確定' : '—') : it.trust >= 100 ? '確定' : `${it.trust}%`;
+    const alt = it.trustAlt != null && it.trustAlt !== it.trust ? `別の資料では ${it.trustAlt}%（資料で食い違い）。` : '';
+    const mk = it.conflict && !alt ? '資料で食い違いあり。' : it.verified === false ? '1資料だけの数字。' : '';
+    return `<details class="${t ? 'lv' + t[0] : 'lv0'}"><summary><span>${esc(it.name)}${t && t[0] < 4 ? `<span class="tier">${t[1]}</span>` : ''}</span><span class="val">${val}</span><span class="meter"><i style="width:${t ? Math.max(2, Math.min(100, it.trust ?? 100)) : 0}%"></i></span></summary><div class="body">${it.desc ? `<span>${esc(it.desc)}</span>` : ''}${alt || mk ? `<span>${alt}${mk}</span>` : ''}</div></details>`;
+  }).join('')).join('') : '<p class="note">あてはまる演出がありません。</p>';
+}
+const _render = renderAll;
+renderAll = function () { measure(); bbrb(); _render(); showGain(); };
+
+buildSetTable();
+DEFAULTS = Object.fromEntries(Object.values(fields).flat().map((f) => [f, $(f) ? $(f).value : '']));
+fillMachineSelects();
+document.addEventListener('input', renderAll);
+let startTab = 'pick';
+try { startTab = localStorage.getItem('ps-tab') || 'pick'; } catch (e) {}
+fillEns(); renderEns(); cForm();
+showTab(['pick', 'pachi', 'slot', 'set', 'ens', 'log'].includes(startTab) ? startTab : 'pick');
+renderAll();
+/* 動き：結果の数字・判定が変わったら .tick を付けなおして、繰り上がり・ランプの動きを1回だけ出す */
+(function () {
+  if (!window.MutationObserver || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const last = new WeakMap();
+  const kick = (el) => { el.classList.remove('tick'); void el.offsetWidth; el.classList.add('tick'); };
+  document.querySelectorAll('.big, .verdict').forEach((el) => {
+    last.set(el, el.textContent);
+    new MutationObserver(() => {
+      const t = el.textContent;
+      if (t === last.get(el)) return;
+      last.set(el, t);
+      if (t.trim()) kick(el);
+    }).observe(el, { childList: true, characterData: true, subtree: true });
+    el.addEventListener('animationend', () => el.classList.remove('tick'));
+  });
+})();
+</script>
+
+<script>
+// オフラインで動くように、開いたときに中身を端末に保存する（版 31ced814a2）
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+</script>
+</body>
+</html>
