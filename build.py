@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""portfolio-site/index.html を生成する。画像は assets/img/*.webp（遅れて読む）、CSS・JS・字の形は assets/ から差し込む。"""
+"""portfolio-site/list.html（一覧のページ）を生成する。トップの index.html は sync_ryu.py が墨龍を写す。画像は assets/img/*.webp（遅れて読む）、CSS・JS・字の形は assets/ から差し込む。"""
 import io, json, os
 
 HTML = r"""<!doctype html>
@@ -9,12 +9,12 @@ HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="槌橋泰雅のポートフォリオ。ゲームの企画書、個人開発したツール、ゲーム分析レポート。">
 <title>槌橋泰雅 ポートフォリオ</title>
-<link rel="canonical" href="https://taigatsuchihashi-create.github.io/portfolio/">
+<link rel="canonical" href="https://taigatsuchihashi-create.github.io/portfolio/list.html">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="ja_JP">
 <meta property="og:title" content="槌橋泰雅 ポートフォリオ">
 <meta property="og:description" content="槌橋泰雅のポートフォリオ。ゲームの企画書、個人開発したツール、ゲーム分析レポート。">
-<meta property="og:url" content="https://taigatsuchihashi-create.github.io/portfolio/">
+<meta property="og:url" content="https://taigatsuchihashi-create.github.io/portfolio/list.html">
 <meta name="twitter:card" content="summary">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -163,8 +163,8 @@ __STYLE__
         <h3>ブロスタ ピック提案ツール</h3>
         <p class="role">個人開発 / 対戦データ分析</p>
         <dl class="fit">
-          <div><dt>使う人</dt><dd>『ブロスタ』のガチバトルを始めたばかりの人</dd></div>
-          <div><dt>困っていたこと</dt><dd>序盤で脱落する原因はピックにあるのに、何を選ぶべきかは感覚で語られている</dd></div>
+          <div><dt>使う人</dt><dd>『ブロスタ』で中級者くらいになり、ガチバトルをやりたくなった人</dd></div>
+          <div><dt>困っていたこと</dt><dd>キャラが多く選ぶ時間も短いので、キャラ同士やマップとの相性を知らないと、勝ちやすいキャラを選べない</dd></div>
           <div><dt>作ったもの</dt><dd>マップごとの勝率から、BANの候補と次に選ぶブロウラーを提案するツール</dd></div>
         </dl>
         <p>まず数字を集めることから始めました。</p>
@@ -332,7 +332,7 @@ __STYLE__
       <h2>仕事の進め方</h2>
     </div>
     <div class="grid4">
-      <div class="card"><div class="n">一</div><h3>課題を自分で見つける</h3><p>違和感を覚えた時点で、まず何が起きているのかを言葉にする。</p><p class="ev"><b>実例</b>『ブロスタ』で初心者が序盤に脱落する原因を、操作ではなくピックの段階にあると考えたところから作り始めた。</p></div>
+      <div class="card"><div class="n">一</div><h3>課題を自分で見つける</h3><p>違和感を覚えた時点で、まず何が起きているのかを言葉にする。</p><p class="ev"><b>実例</b>『ブロスタ』のガチバトルは選ぶ時間が短く、相性を知らないと勝ちやすいキャラを選べないと考えたところから作り始めた。</p></div>
       <div class="card"><div class="n">二</div><h3>数字で裏を取る</h3><p>他人が確かめられる形に落とす。</p><p class="ev"><b>実例</b>ピック提案に使った試合数（75,623試合）と集めた期間を、ツールの説明に書いた。</p></div>
       <div class="card"><div class="n">三</div><h3>形にする</h3><p>基準に届かなければ、調べ直して作り直す。</p><p class="ev"><b>実例</b>模試の最初の版は本番より易しかったので、公開されている実例から難度の基準を文書にし、届かない問題は作り直すか削除した。</p></div>
       <div class="card"><div class="n">四</div><h3>外の評価で作り直す</h3><p>評価されない可能性のある場所に、自分から出ていく。</p><p class="ev"><b>実例</b>「なぜ面白いのかを自分で主張できていない」という趣旨の指摘を受け、面白さの核を1枚で言い切るページを置き、文字の多いページを図と短い言葉に置き換えた。</p></div>
@@ -400,5 +400,5 @@ for k, (w, h) in SIZES.items():
 import re
 left = [t for t in ["__STYLE__", "__APPV__"] + ["__%s__" % k for k in SIZES] if t in HTML] + re.findall(r'src="__[a-z0-9_]+__"', HTML)
 assert not left, "置き換え残り: %s" % left[:5]
-io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), "w", encoding="utf-8").write(HTML)
+io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "list.html"), "w", encoding="utf-8").write(HTML)
 print("written KB:", len(HTML.encode()) // 1024)
