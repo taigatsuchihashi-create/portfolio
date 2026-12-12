@@ -254,10 +254,12 @@ async function boot() {
           // (5の5) all four lit: the clouds tear open around the moon. A ragged hole (edge pushed by the cloud noise) widens
           // with uMoon, its torn edges catch silver light, and the moon with a soft halo sits inside it.
           float ang = acos(clamp(dot(d, uMoonDir), -1.0, 1.0));
-          float e = ang + (n - 0.5) * 0.34 + (fbm(vec2(az * 9.0, h * 14.0)) - 0.5) * 0.08, r = 0.46 * uMoon;
+          // (軽く w76) the second fbm only matters while the moon or the clearing is on; otherwise every use is multiplied by 0
+          float fb2 = (uMoon > 0.0 || uClr > 0.001) ? fbm(vec2(az * 9.0, h * 14.0)) : 0.5;
+          float e = ang + (n - 0.5) * 0.34 + (fb2 - 0.5) * 0.08, r = 0.46 * uMoon;
           float open = uMoon * smoothstep(r, r - 0.1, e);
           // (w18) the burst clears the whole sky: one torn front running out from the blast
-          float aC = acos(clamp(dot(d, uClrDir), -1.0, 1.0)), eC = aC + (n - 0.5) * 0.6 + (fbm(vec2(az * 9.0, h * 14.0)) - 0.5) * 0.1;
+          float aC = (uClr > 0.001 || uBlast > 0.0) ? acos(clamp(dot(d, uClrDir), -1.0, 1.0)) : 0.0, eC = aC + (n - 0.5) * 0.6 + (fb2 - 0.5) * 0.1;
           float clr = uClr > 0.001 ? smoothstep(uClr, uClr - 0.14, eC) : 0.0;
           float rimC = (uClr > 0.001 && uClr < 3.9) ? smoothstep(0.12, 0.0, abs(eC - uClr + 0.04)) * (0.4 + n) : 0.0;
           open = max(open, clr);
@@ -268,14 +270,14 @@ async function boot() {
           col += rimC * (uPunchHot * vec3(0.5, 0.22, 0.07) + vec3(0.13, 0.13, 0.16) + uBlast * vec3(1.0, 0.86, 0.62));
           col += uBlast * (1.0 - open) * (0.25 + n) * exp(-aC * aC * 2.5) * vec3(0.75, 0.62, 0.42);
           // stars in the cleared sky
-          float st = step(0.9965, h21(floor(vec2(az * 260.0, h * 260.0))));
+          float st = open > 0.0 ? step(0.9965, h21(floor(vec2(az * 260.0, h * 260.0)))) : 0.0;
           col += open * st * vec3(0.55, 0.58, 0.7) * (0.6 + 0.4 * sin(uTime * 3.0 + az * 900.0));
           // (墨龍 12 w11) the giant full moon: a lit sphere with maria and craters, a wide cold-gold halo
           vec3 mL = vec3(0.0);   // (w45) the moon layer, behind the cloud deck
           float MR = 0.052 * uMoonBig;
-          vec3 mT = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0))), mB = cross(mT, uMoonDir);
-          vec2 mq = vec2(dot(d, mT), dot(d, mB)) / MR; float mr = length(mq);
-          if (dot(d, uMoonDir) > 0.0) {
+          if (uMoonDisc > 0.0 && dot(d, uMoonDir) > 0.0) {   // (軽く w76) mL is only ever used times uMoonDisc
+            vec3 mT = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0))), mB = cross(mT, uMoonDir);
+            vec2 mq = vec2(dot(d, mT), dot(d, mB)) / MR; float mr = length(mq);
             float disc = smoothstep(1.0, 0.985, mr), mz = sqrt(max(0.0, 1.0 - mr * mr));
             // (w49) the real near side: the LRO map, wrapped on the disc (lat/lon from the disc point), full-moon flat light
             float mlat = asin(clamp(mq.y, -1.0, 1.0)), mlon = atan(mq.x, max(mz, 1e-4));
@@ -489,7 +491,7 @@ async function boot() {
           vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(ikH(i), ikH(i + vec2(1.0, 0.0)), f.x), mix(ikH(i + vec2(0.0, 1.0)), ikH(i + vec2(1.0, 1.0)), f.x), f.y);
         }
-        #ifdef SCALES
+        #if defined(SCALES) && !defined(SCALES_OLD)   // (軽く w76) the zone helpers are left out of the opening program
         // (墨龍 16e) rows along the body, warped by the body radius (scales shrink on the neck and down the tail)
         const float VW[33] = float[33](0.00000, 0.04077, 0.07866, 0.11233, 0.14176, 0.16756, 0.19055, 0.21147, 0.23105, 0.24995, 0.26874, 0.28755, 0.30651, 0.32583, 0.34596, 0.36790, 0.39244, 0.42012, 0.45112, 0.48524, 0.52242, 0.56334, 0.60888, 0.66019, 0.71872, 0.78639, 0.86567, 0.95971, 1.07335, 1.19981, 1.32627, 1.45273, 1.57919);
         float vwarp(float x) { float t = clamp(x, 0.0, 1.0) * 32.0; int i = int(min(floor(t), 31.0)); return mix(VW[i], VW[i + 1], t - float(i)); }
@@ -589,6 +591,7 @@ async function boot() {
             float plate2 = smoothstep(0.0, 0.12, abs(fract(u * 0.45 + 1.2 * abs(th - 0.5)) - 0.5) * 2.0);
             vec3 bellyCol = mix(vec3(0.085, 0.075, 0.062) * (0.6 + 0.4 * plate), vec3(0.22, 0.18, 0.12) * (0.75 + 0.25 * plate2), uShapeK);
             base = mix(base, bellyCol, belly);
+          #ifndef SCALES_OLD   // (軽く w76) shapeK > 0 only: the opening program leaves this out (a no-op at shapeK = 0)
             // (墨龍 16e) after the opening: zones from the spine down, each lying over the next
             { float sg = th < 0.5 ? th : th - 1.0, a = abs(sg);   // 0 on the spine line, 0.5 on the belly line
               float v = vwarp(vUv.x) * uSegs;
@@ -656,6 +659,9 @@ async function boot() {
               zWash = 0.62 + 0.76 * (ikN(vec2(v * 0.11, sg * 5.0)) * 0.6 + ikN(vec2(v * 0.37 + 5.0, sg * 13.0)) * 0.4);
               // the lit lip of each free edge, broken like a dry brush; heavier on the ridge, lighter on the flank
               edgeHi = mix(edgeHi, 1.000 * zLip * (1.0 - zBel) * (0.5 + 1.0 * zId) * (zZone < 0.5 ? 1.6 : zZone > 4.5 ? 1.6 : zZone > 2.5 ? 1.2 : zZone > 1.5 ? 0.75 : 1.0) * smoothstep(0.2, 0.6, ikN(vec2(v * 1.1, sg * 16.0)) + 0.3), uShapeK); }
+          #else
+            N = normalize(N);   // shapeK = 0: the mix above only renormalized N
+          #endif
           #endif
           #ifdef TIPU
             base = mix(base, uAccent, smoothstep(0.35, 1.0, vUv.x) * 0.75);
@@ -713,7 +719,7 @@ async function boot() {
           #else
             col += uIntroF * pow(max(dot(N, V), 0.0), 1.6) * vec3(0.105, 0.105, 0.11) * (0.45 + 0.55 * smoothstep(0.3, 0.7, dry));
           #endif
-          #ifdef SCALES
+          #if defined(SCALES) && !defined(SCALES_OLD)
             // (墨龍 9e, owner: "too black overall; use the ink's tones and white like a suiboku painting") after the
             // opening only: the coil is painted, not lit. Dark ink at the silhouette (the outline stroke), a graded grey
             // wash inside that is lighter on the side facing up and toward the viewer, and dry-brush streaks of paper
@@ -947,6 +953,11 @@ async function boot() {
   const N = Q.spine, SEG = 0.19 * DS;   // 2026-12-10 owner: as long as a real dragon (about 2.5x the old 72 x 0.15)
   // sumi ink body (#14110e-#1e1a16), faint cool-grey rim; horns and whiskers are dark ink with a muted gold line
   const bodyMat = inkMat({ color: '#1e1a16', gloss: 0.55, rim: 0.13, rimCol: '#9aa0aa', defines: { SCALES: 1, WCLIP: 1 }, segs: N });
+  // (軽く w76) the room's scales make the body program ~5x slower to build (2.2 s on Iris Xe). The opening (shapeK = 0) draws
+  // with a small copy (SCALES_OLD leaves the room-only code out); the full program, unchanged, shares the same uniforms, is
+  // built in the background after boot, and the body switches to it once ready. shapeK is held at 0 until then.
+  const bodyMatOld = bodyMat.clone(); bodyMatOld.uniforms = bodyMat.uniforms; bodyMatOld.defines = { ...bodyMat.defines, SCALES_OLD: 1 };
+  let bodyNewReady = false;
   // dorsal fin: a membrane, not a panel. Dark ribs stand at each spine, the web between them is thinner ink that lets the
   // light through, and the trailing edge sags between the ribs and is torn at two finer scales.
   const finMat = new THREE.ShaderMaterial({
@@ -1004,7 +1015,7 @@ async function boot() {
 
   // 32 sides and 4 rings per spine point: in the opening the body passes within a unit of the lens. The relief follows
   // the painted scale rows (each row lifts toward its free edge), so the outline up close is scaled, not ruled
-  const body = new Strand(N, 32, bodyMat, radius, 4, (u) => { const f = (u * N * 1.4) % 1; return f < 0.62 ? f / 0.62 : (1 - f) / 0.38; });
+  const body = new Strand(N, 32, bodyMatOld, radius, 4, (u) => { const f = (u * N * 1.4) % 1; return f < 0.62 ? f / 0.62 : (1 - f) / 0.38; });
   body.nose = true;   // the neck end sits inside the head; closed, so its rim never shows when the head is at the lens
   const bodyR0 = Float32Array.from(body.r), bodyR1 = Float32Array.from(body.r, (_, i) => radiusD(i / (N - 1)));
   let shapeK = 0;
@@ -3879,7 +3890,7 @@ async function boot() {
     // up vector leans into turns a little
     headUp.copy(worldUp).addScaledVector(side, Math.sin(D.phase * 0.5) * 0.15).normalize();
     body.relief = 0.05 * INTRO_K.value;
-    shapeK += ((intro.state === 'playing' && intro.kind === 'full' ? 0 : 1) - shapeK) * Math.min(1, dt * 1.5);
+    shapeK += ((intro.state === 'playing' && intro.kind === 'full' || !bodyNewReady ? 0 : 1) - shapeK) * Math.min(1, dt * 1.5);
     for (let i = 0; i < N; i++) body.r[i] = bodyR0[i] + (bodyR1[i] - bodyR0[i]) * shapeK;
     SHAPE_K.value = shapeK;
     body.update(Pd, headUp);
@@ -4319,13 +4330,36 @@ async function boot() {
   // compile the backlight's shader now (it is hidden until the lunge; compiling on first show would stall a frame)
   // compileAsync lets the driver build the programs off the main thread (KHR_parallel_shader_compile) while the brush runs
   // the mirror pass renders into a target, which three builds as separate program variants (no tone mapping): warm both
-  if (renderer.compileAsync) {
+  // (軽く w76) reduced motion keeps w75's path (the full body program built at boot): there the room comes at once, with
+  // no opening to hide the background build behind (kenshou16)
+  const splitBody = !reduce;
+  if (renderer.compileAsync && !splitBody) {
+    body.mesh.material = bodyMat; bodyNewReady = true;
     const pMain = renderer.compileAsync(scene, camera);
     renderer.setRenderTarget(water.getRenderTarget()); water.visible = false;
     const pRT = renderer.compileAsync(scene, camera);
     renderer.setRenderTarget(null); water.visible = true;
     await Promise.all([pMain, pRT]);
-  } else renderer.compile(scene, camera);
+  } else if (renderer.compileAsync) {
+    // (軽く w76) the room's body program (both variants) starts building first, on a stand-in copy of the body, so the
+    // driver builds it alongside the rest; boot waits only for the others (see bodyMatOld). Started early so it is ready
+    // before the opening's last warm-up window: the room's first draw with it is that warm-up, not a stall at the lift
+    const bodyStandIn = new THREE.Mesh(body.mesh.geometry, bodyMat); bodyStandIn.frustumCulled = false;
+    body.mesh.parent.add(bodyStandIn);
+    const qMain = renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(water.getRenderTarget()); water.visible = false;
+    const qRT = renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(null); water.visible = true;
+    bodyStandIn.removeFromParent();
+    const pMain = renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(water.getRenderTarget()); water.visible = false;
+    const pRT = renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(null); water.visible = true;
+    await Promise.all([pMain, pRT]);
+    // its uniform table is read now (as the boot warm-up did for every program in w75), not on the room's first frame
+    const useNew = () => { for (const p of renderer.info.programs) p.getUniforms(); body.mesh.material = bodyMat; bodyNewReady = true; };
+    Promise.all([qMain, qRT]).then(useNew, useNew);
+  } else { body.mesh.material = bodyMat; renderer.compile(scene, camera); bodyNewReady = true; }
   glowMesh.visible = false; wake.mesh.visible = false;
   let roomWarmed = false;   // (sho-proto) see the hold at the top of frame()
   function frame(nowMs) {
@@ -4333,7 +4367,7 @@ async function boot() {
     if (window.__ryuFreeze) { last = nowMs; return; }   // test hook: hold the clock so a screenshot shows an exact time
     // let exactly one room frame through once the room is ready and the opening says the brush is held still ('warm'),
     // so its first-frame costs (lazy 2D textures, first draws) land there instead of on the first transition frame (SPEC 15)
-    if (window.__shoHoldRoom && !(!roomWarmed && window.__ryuReady && window.__shoHoldRoom === 'warm' && (roomWarmed = true))) { last = nowMs; return; }   // sho-proto: otherwise no room frames under the paper while the brush writes
+    if (window.__shoHoldRoom && !(!roomWarmed && window.__ryuReady && bodyNewReady && window.__shoHoldRoom === 'warm' && (roomWarmed = true))) { last = nowMs; return; }   // sho-proto: otherwise no room frames under the paper while the brush writes
     const raw = (nowMs - last) / 1000; last = nowMs;
     if (raw > 0 && raw < 1) fps += (1 / raw - fps) * 0.05;
     const dt = Math.min(Math.max(raw, 0), 1 / 20) * (FIN.ts || 1);   // (w9) slow motion at the finale's burst
@@ -4703,7 +4737,8 @@ async function boot() {
     // the first draw of each program / buffer / texture costs driver work (about 250 ms in one frame here);
     // spread it over separate tasks, one scene child at a time, so the brush above keeps its frame rate
     try {
-      for (const p of renderer.info.programs.slice()) { p.getUniforms(); await __Y('warm program'); }
+      // (軽く w76) skip a program still building in the background (the room's body): asking it now would wait for the link
+      for (const p of renderer.info.programs.slice()) { if (p.isReady && !p.isReady()) continue; p.getUniforms(); await __Y('warm program'); }
       const kids = scene.children.slice(), vis = kids.map((o) => o.visible), culled = [];
       scene.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine) { culled.push([o, o.frustumCulled]); o.frustumCulled = false; } });
       for (let i = 0; i < kids.length; i++) {
