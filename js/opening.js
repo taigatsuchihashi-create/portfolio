@@ -232,20 +232,70 @@
   const sealCv = mk(Math.round(SEAL.w * 3), Math.round(SEAL.h * 3));
   const px = (n) => n / fit;                                   // CSS px at the final scale -> glyph units
 
-  const paper = mk(512, 512);
+  // (w88, owner 2026-12-13 "最初の紙もっと紙にしてほしい。板に見える") the old ground's noise ran along x only, so it showed
+  // as vertical stripes, a wood grain. Washi instead: a seamless 1024 tile with the cloudy unevenness of hand-laid sheets
+  // (漉きムラ, 2-D and soft, from a small tileable noise drawn up), a fine grain in both directions, long kozo fibres
+  // lying every way (pale ones that catch the light, a few faint warm ones), and a scatter of specks (ちり).
+  const PT = 1024;
+  const paper = mk(PT, PT);
   {
     const p = paper.getContext('2d');
-    p.fillStyle = '#f1ebdf'; p.fillRect(0, 0, 512, 512);
-    const img = p.getImageData(0, 0, 512, 512), d = img.data;
-    for (let i = 0; i < d.length; i += 4) { const g = (rand() - 0.5) * 10 + (vn(i / 4 % 512 / 9, 3) - 0.5) * 8; d[i] += g; d[i + 1] += g; d[i + 2] += g * 0.9; }
+    const prand = rng(4271);   // its own sequence; the shared rand is stepped by what the old 512 tile drew (512*512 grain + 260
+    // fibres x 11), so the splatter and drops later in the opening keep the layout they had before w88 (kenshou 2026-12-13)
+    for (let i = 0; i < 512 * 512 + 260 * 11; i++) rand();
+    const pn = (x, y, n, s) => {   // value noise that wraps every n cells
+      const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+      const h = (a, b) => hash(Math.imul(((a % n) + n) % n, 73856093) ^ Math.imul(((b % n) + n) % n, 19349663), s);
+      const a = h(i, j), b = h(i + 1, j), c = h(i, j + 1), d = h(i + 1, j + 1);
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    };
+    // a light/dark noise layer on a small canvas, drawn up over the tile as a repeating pattern (smoothing keeps it soft and
+    // seamless): cheap, where the same noise per pixel of the 1024 tile cost ~0.25 s before the first frame
+    const layer = (n, alpha, f) => {
+      const c = mk(n, n), cc = c.getContext('2d'), ci = cc.createImageData(n, n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const k = (y * n + x) * 4, g = (f(x, y) - 0.5) * 2;
+        ci.data[k] = ci.data[k + 1] = ci.data[k + 2] = g > 0 ? 255 : 0; ci.data[k + 3] = Math.min(255, Math.abs(g) * 255);
+      }
+      cc.putImageData(ci, 0, 0);
+      // filled as a repeating pattern scaled up, so the smoothing wraps across the tile's edge (a plain drawImage clamps
+      // there and left a seam line; kenshou 2026-12-13 #3-a)
+      const pat = p.createPattern(c, 'repeat'); pat.setTransform(new DOMMatrix().scale(PT / n));
+      p.globalAlpha = alpha; p.fillStyle = pat; p.fillRect(0, 0, PT, PT); p.globalAlpha = 1;
+    };
+    p.fillStyle = '#f1eadc'; p.fillRect(0, 0, PT, PT);
+    p.imageSmoothingEnabled = true;
+    layer(128, 0.12, (x, y) => 0.55 * pn(x / 32, y / 32, 4, 11) + 0.3 * pn(x / 128 * 9, y / 128 * 9, 9, 12) + 0.15 * pn(x / 128 * 21, y / 128 * 21, 21, 13));   // 漉きムラ
+    layer(256, 0.05, (x, y) => pn(x / 1.6, y / 1.6, 160, 14));   // a mid grain, ~6 px across on the tile
+    const img = p.getImageData(0, 0, PT, PT), d = img.data;
+    for (let i = 0, q = 0; i < d.length; i += 4, q++) {
+      // per-pixel grain from the hash, not prand(): rand is an LCG and its draws a power of two apart (one row) are
+      // correlated, which is what laid the old grain out in vertical stripes
+      const g = (hash(q, 16) - 0.5) * 8;
+      d[i] += g; d[i + 1] += g; d[i + 2] += g * 0.92;
+    }
     p.putImageData(img, 0, 0);
     p.lineCap = 'round';
-    for (let k = 0; k < 260; k++) {
-      let x = rand() * 512, y = rand() * 512, a = rand() * Math.PI * 2;
-      p.strokeStyle = rand() < 0.5 ? 'rgba(120,100,70,0.10)' : 'rgba(255,255,250,0.35)';
-      p.lineWidth = 0.4 + rand() * 0.9; p.beginPath(); p.moveTo(x, y);
-      for (let s = 0; s < 6; s++) { a += (rand() - 0.5) * 0.9; x += Math.cos(a) * 9; y += Math.sin(a) * 9; p.lineTo(x, y); }
-      p.stroke();
+    const fib = (n, col, w0, w1, l0, l1) => {
+      for (let k = 0; k < n; k++) {
+        const x0 = prand() * PT, y0 = prand() * PT, a0 = prand() * Math.PI * 2, seg = l0 + prand() * (l1 - l0), lw = w0 + prand() * (w1 - w0), bend = (prand() - 0.5) * 0.5;
+        p.strokeStyle = col(); p.lineWidth = lw;
+        const da = []; for (let s = 0; s < 8; s++) da.push(bend + (prand() - 0.5) * 0.25);
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {   // drawn wrapped so a fibre crossing an edge comes back on the other side
+          let x = x0 + ox * PT, y = y0 + oy * PT, a = a0;
+          if (x < -l1 * 8 || x > PT + l1 * 8 || y < -l1 * 8 || y > PT + l1 * 8) continue;
+          p.beginPath(); p.moveTo(x, y);
+          for (let s = 0; s < 8; s++) { a += da[s]; x += Math.cos(a) * seg; y += Math.sin(a) * seg; p.lineTo(x, y); }
+          p.stroke();
+        }
+      }
+    };
+    fib(700, () => `rgba(255,253,245,${0.28 + prand() * 0.3})`, 0.5, 1.4, 4, 12);   // pale kozo fibres
+    fib(260, () => `rgba(150,128,96,${0.05 + prand() * 0.07})`, 0.4, 0.9, 3, 9);     // faint warm ones lying deeper
+    for (let k = 0; k < 70; k++) {   // specks of bark and grit
+      const r = 0.4 + prand() * prand() * 1.6;
+      p.fillStyle = `rgba(${90 + prand() * 40},${75 + prand() * 30},${55 + prand() * 20},${0.18 + prand() * 0.3})`;
+      p.beginPath(); p.ellipse(6 + prand() * (PT - 12), 6 + prand() * (PT - 12), r * (1 + prand() * 1.5), r, prand() * 3.2, 0, Math.PI * 2); p.fill();
     }
   }
   const paperPat = ctx.createPattern(paper, 'repeat');

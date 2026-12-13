@@ -123,7 +123,11 @@ async function boot() {
   await __Y('renderer');
   // ---------------------------------------------------------------- renderer
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !small, powerPreference: 'high-performance' });
-  const capDpr = () => Math.min(window.devicePixelRatio || 1, innerWidth < 768 ? 1.5 : 1.75);
+  // (w88, owner 2026-12-13 "実際のサイトみたけどらぐすぎる") the room is bound by its pixel count (the paper pass and the ink
+  // pass run over every pixel): DQ.k scales the pixel ratio down while the frame rate stays low, and back up when there is room
+  // to spare (see dqStep). Never below DQ.min of a CSS pixel
+  const DQ = { k: 1, min: 0.6, n: 0, t: 0, lo: 0, hi: 0, cool: 0 };
+  const capDpr = () => { const c = Math.min(window.devicePixelRatio || 1, innerWidth < 768 ? 1.5 : 1.75); return Math.max(Math.min(c, DQ.min), c * DQ.k); };
   renderer.setPixelRatio(capDpr());
   renderer.setSize(innerWidth, innerHeight, false);
   renderer.setClearColor(0x07060a, 1);
@@ -2733,6 +2737,10 @@ async function boot() {
             mdisc = rv * smoothstep(1.08, 1.0, mrr) * (1.0 - cveil);   // (w87j15) where the far ranges stay off the moon
             T = mix(T, vec3(1.0), disc * 0.97);
             pcol = mix(pcol, vec3(0.975, 0.962, 0.915) * (0.985 + 0.02 * fib), disc);
+            // (w88, owner 2026-12-13 "満月の裏に龍がとんでいって叫んでる") the model's ink is laid over the sheet as a multiply, so its
+            // pale washes let the moon's seas, craters and rim show through and the body read as a haze behind the disc. Where the
+            // body lies, the moon keeps only its white: the dragon stands solid in front of it
+            float mocc = smoothstep(0.1, 0.3, dot(texture2D(tInkP, uv).rgb, vec3(0.3333)));
             if (disc > 0.0) {
               float mz = sqrt(max(0.0, 1.0 - dot(mq, mq)));
               vec2 muv = vec2(0.5 + atan(mq.x, max(mz, 1e-4)) / 6.2831853, 0.5 + asin(clamp(mq.y, -1.0, 1.0)) / 3.1415927);
@@ -2747,13 +2755,13 @@ async function boot() {
                 cr = max(cr, 0.3 * smoothstep(1.0, 0.5, cl));
               }
               float limb = 0.5 + 0.5 * smoothstep(1.0, 0.7, mrr);   // the washes thin toward the limb
-              T *= 1.0 - disc * (0.3 * sea * limb * (0.8 + 0.4 * fib) + 0.3 * cr);
+              T *= 1.0 - disc * (1.0 - mocc) * (0.3 * sea * limb * (0.8 + 0.4 * fib) + 0.3 * cr);
             }
             // the rim: one round stroke of thin ink, its weight and width wandering, breaking where the brush runs dry
             vec2 md = mq / max(length(mq), 1e-4);
             float rw = 0.022 + 0.03 * nN(md * 1.6 + 4.0), rk = smoothstep(0.25, 0.6, nN(md * 2.3 + 11.0)) * (0.45 + 0.55 * smoothstep(0.3, 0.6, fib + (nN(md * 7.0) - 0.5) * 0.5));
             float rim = exp(-pow((mrr - 1.0 - rw * 0.4) / rw, 2.0)) * (0.16 + 0.3 * rk);
-            T *= 1.0 - rv * smoothstep(0.55, 1.0, uMoonP) * rim * (1.0 - cveil) * (1.0 - mhide);   // (w87c) the faint grey band outside the rim is gone (owner: no grey ring)
+            T *= 1.0 - rv * smoothstep(0.55, 1.0, uMoonP) * rim * (1.0 - cveil) * (1.0 - mhide) * (1.0 - mocc);   // (w87c) the faint grey band outside the rim is gone (owner: no grey ring)
           }
           T *= 1.0 - covT;   // (w87j14) the cloud deck, worked out ahead of the moon
           // (w87j3, owner "背景もちょっとさみしい") the room's sky: three layers of far mountains in ink wash along the
@@ -6134,6 +6142,7 @@ async function boot() {
     if (window.__shoHoldRoom && !(!roomWarmed && window.__ryuReady && bodyNewReady && PAPER.ready !== false && window.__shoHoldRoom === 'warm' && (roomWarmed = true))) { last = nowMs; return; }   // sho-proto: otherwise no room frames under the paper while the brush writes
     const raw = (nowMs - last) / 1000; last = nowMs;
     if (raw > 0 && raw < 1) fps += (1 / raw - fps) * 0.05;
+    dqStep(raw);
     const dt = Math.min(Math.max(raw, 0), 1 / 20) * (FIN.ts || 1);   // (w9) slow motion at the finale's burst
     if (dt <= 0) return;
     const orbHold = ORB && ORB.paused && intro.state !== 'playing';   // (test only) hold the dragon still, keep drawing so the view can turn
@@ -6167,6 +6176,47 @@ async function boot() {
     U.uPx.value = (innerHeight * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
     placeLamps();
     cam.el = Math.max(ELMIN, Math.min(ELMAX, cam.el));
+  }
+  // (w88) the frame rate over 1.2 s windows of drawn room frames. Two slow windows in a row (< 45 fps): the pixel ratio x0.8.
+  // Three fast ones (> 57 fps), and not within 8 s of a step down: x1.15 back toward the full ratio. A stall (> 0.25 s, a tab
+  // switch, a first compile) does not count, and the window starts over
+  function dqStep(raw) {
+    // a stall also drops a pending 8 % check: judged against a later window under another load it could undo a good step
+    // and pin the floor (kenshou 2026-12-13 #1-a)
+    if (!(raw > 0) || raw > 0.25) { DQ.n = 0; DQ.t = 0; DQ.chk = null; return; }
+    DQ.n++; DQ.t += raw; DQ.cool = Math.max(0, DQ.cool - raw);
+    if (DQ.t < 1.2) return;
+    const f = DQ.n / DQ.t; DQ.n = 0; DQ.t = 0;
+    if (DQ.skip) { DQ.skip = false; return; }   // the window right after a change holds its re-allocation hitch
+    const c =Math.min(window.devicePixelRatio || 1, innerWidth < 768 ? 1.5 : 1.75);
+    // a step down that bought less than 8 % is undone, and the ratio is not taken below that again: on a device bound by
+    // something other than its pixels a smaller picture is only a blurrier one
+    // Only a flat result counts as failed: when the rate fell, the scene got heavier (the finale building up) and the
+    // smaller picture is helping, so it stays. The floor lapses after 60 s (once per ratio), so a misjudged moment does not pin the rest of
+    // the visit (kenshou 2026-12-13 round 2)
+    // A fall must hold for two windows before it is believed (one noisy window would keep a useless step), and a second
+    // failure at the same ratio makes the floor permanent (a device not bound by its pixels would otherwise re-probe, and
+    // hitch, every time the floor lapsed; kenshou 2026-12-13 round 3)
+    if (DQ.floor && (DQ.floorT -= 1.2) <= 0) DQ.floor = 0;
+    if (DQ.chk) {
+      const fell = f < DQ.chk.f * 0.97;
+      if (fell && !DQ.chk.w) { DQ.chk.w = 1; return; }
+      if (!fell && f < DQ.chk.f * 1.08) {
+        DQ.fails = DQ.floorK === DQ.chk.k ? (DQ.fails || 0) + 1 : 1; DQ.floorK = DQ.chk.k;
+        DQ.floor = DQ.chk.k; DQ.floorT = DQ.fails >= 2 ? Infinity : 60;
+        DQ.k = DQ.chk.k; DQ.chk = null; DQ.lo = 0; DQ.hi = 0; DQ.skip = true; resize(); return;
+      }
+      DQ.chk = null;
+    }
+    DQ.lo = f < 45 ? DQ.lo + 1 : 0; DQ.hi = f > 57 ? DQ.hi + 1 : 0;
+    let k = DQ.k;
+    if (DQ.lo >= 2 && c * k > DQ.min + 1e-3 && k > (DQ.floor || 0) + 1e-3) {
+      const k1 = Math.max(DQ.min / c, k * 0.8);
+      // a clamped last step that takes off under 15 % of the pixels cannot show 8 %: it is not judged
+      DQ.chk = (k1 / k) ** 2 < 0.85 ? { k, f } : null; k = k1; DQ.cool = 8;
+    }
+    else if (DQ.hi >= 3 && k < 1 && DQ.cool <= 0) k = Math.min(1, k * 1.15);
+    if (k !== DQ.k) { DQ.k = k; DQ.lo = 0; DQ.hi = 0; DQ.skip = true; resize(); }
   }
   let rt = 0;
   addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(resize, 100); });
@@ -6395,7 +6445,7 @@ async function boot() {
     get audio() { return { state: sound.state, enabled: sound.enabled, built: !!sound.ctx, liveVoices: sound.voices, nodes: sound.nodeNames(), lastEvents: sound.lastEvents.slice(), peakDb: sound.peakDb() }; },
     get fps() { return Math.round(fps * 10) / 10; },
     get paperK() { return PAPER.k; },
-    _w87: { AUR, INKM, PAPER, scene, FIN, Pd, camera, head, get g() { return orb.grabT >= 0 ? U.uTime.value - orb.grabT : -1; } },   // (test only) the parts of the paper room, for the capture scripts
+    _w87: { AUR, INKM, PAPER, scene, FIN, Pd, camera, head, DQ, get g() { return orb.grabT >= 0 ? U.uTime.value - orb.grabT : -1; } },   // (test only) the parts of the paper room, for the capture scripts
     get dpr() { return renderer.getPixelRatio(); },
     get cam() { const r = (v) => [v.x, v.y, v.z].map((x) => Math.round(x * 100) / 100); return { pos: r(cam.pos), tgt: r(cam.tgt), lift: Math.round(cam.lift * 100) / 100, fly: !!cam.fly }; },
     get reduce() { return reduce; },
