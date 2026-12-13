@@ -507,15 +507,18 @@ export class Sound {
         g.gain.setValueAtTime(0.5 * vel, t + 0.06); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
         n.connect(bp); bp.connect(g); g.connect(bus);
       };
-      hit(0.4, 0.3, 90);            // the paper first takes the shove (a dull thump under the swell)
-      swell(0.2, 1.0, 0.18, 60, 160, 0.9, 'lowpass', 0, 0);           // the paper straining
-      hit(1.0, 1.0, 124);           // DON: it bursts through
-      rip(1.0, 1.0, 1300); rip(1.03, 0.8, 1700); rip(1.07, 0.7, 2200); rip(1.12, 0.5, 1500);
-      swell(1.0, 1.8, 0.4, 90, 380, 0.9, 'lowpass', 0, 0);            // roar-like swell, short
-      growl(1.05, 1.8, 0.22);       // a short low roar
-      swell(1.6, 3.0, 0.32, 70, 520, 0.8, 'lowpass', 0, 0);           // the rush as it comes on (rises, cut in the mouth)
-      drip(3.55, 0.6);
-      this._voice(bus, 4.2);
+      // (w87h) no burst and no charge any more: the eye shuts (0.2), the ink bleeds out over the sheet (0.3..0.9, a low
+      // swell under a soft thump), a beat of black, then the one brush stroke sweeps it off (~1.05..1.5: a dry swish
+      // across, left to right, with a low DON under it) and a short low growl from the room; a drip as it settles
+      void rip;
+      hit(0.25, 0.35, 96);          // the eye shuts
+      swell(0.3, 1.0, 0.22, 55, 150, 0.9, 'lowpass', 0, 0);           // the ink spreading
+      hit(1.06, 0.9, 118);          // DON under the stroke
+      swell(1.02, 1.55, 0.55, 600, 3200, 0.9, 'bandpass', -1, 1);    // the brush: a dry swish across
+      swell(1.04, 1.45, 0.25, 1800, 5200, 1.4, 'bandpass', -0.8, 0.9); // its bristles
+      growl(1.2, 1.9, 0.16);        // the dragon in the room, low
+      drip(2.2, 0.5);
+      this._voice(bus, 3.0);
       return;
     }
     drip(0.33, 1);

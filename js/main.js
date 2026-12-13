@@ -23,10 +23,20 @@ function hasWebGL2() {
 // it is ready before the ink reaches the water and the brush never waits on it
 const bootLog = [];
 window.__ryuBootLog = bootLog;
-let bootT = performance.now();
+let bootT = performance.now(), bootF = bootT;
 const __Y = (name) => {
   const n = performance.now(); bootLog.push([name, Math.round(bootT), Math.round(n - bootT)]);
   const go = () => { bootT = performance.now(); };
+  // (w87j16, owner "まだかくついてる", measured: scheduler.yield() resumes ahead of the next frame, so the slices ran back to
+  // back as one ~120 ms stall over the brush) once ~8 ms of work has run since the last frame, wait until a frame has been
+  // drawn (the timer covers a hidden tab, where no frame comes)
+  if (n - bootF > 8) {
+    return new Promise((r) => {
+      let d = false;
+      const on = () => { if (d) return; d = true; setTimeout(() => { bootF = performance.now(); go(); r(); }, 0); };
+      requestAnimationFrame(on); setTimeout(on, 100);
+    });
+  }
   return (window.scheduler && scheduler.yield) ? scheduler.yield().then(go) : new Promise((r) => setTimeout(() => { go(); r(); }, 0));
 };
 async function start() {
@@ -136,7 +146,26 @@ async function boot() {
     uFogDen: { value: 0.028 },
     uSpread: { value: [0, 0, 0, 0] },   // a lighting flash spreading over the water
     uPx: { value: 800 },
+    // (w85) the room's paper: how far it has soaked in (0 = the dark room), where it starts (uv, aspect), the size of the
+    // drawing buffer, and 1 while the room is drawn into the paper pass's own target
+    uPaperK: { value: 0 }, uPaperC: { value: new THREE.Vector3(0.5, 0.5, 1) }, uPaperRes: { value: new THREE.Vector2(1, 1) }, uPaperRT: { value: 0 },
   };
+  // (w85) where the paper has soaked in already: it spreads from one point with a ragged front. Shared by the room's paper
+  // pass, the model's painted pass and the ink puffs, so all three change over at the same pixels.
+  const SPECK = { value: 0 };   // (w86) 1 while the ink specks and puffs are drawn into the paper pass's ink target
+  const PAPER_GLSL = /* glsl */`
+    uniform float uPaperK; uniform vec3 uPaperC;
+    float pmH(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    float pmN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(pmH(i), pmH(i + vec2(1.0, 0.0)), f.x), mix(pmH(i + vec2(0.0, 1.0)), pmH(i + vec2(1.0, 1.0)), f.x), f.y); }
+    float paperMask(vec2 uv) {
+      if (uPaperK <= 0.0) return 0.0;
+      if (uPaperK >= 1.0) return 1.0;
+      vec2 q = (uv - uPaperC.xy) * vec2(uPaperC.z, 1.0);
+      float r = length(q) / length(vec2(uPaperC.z, 1.0));
+      float n = 0.5 * pmN(q * 3.0) + 0.3 * pmN(q * 8.0 + 5.0) + 0.2 * pmN(q * 21.0 + 9.0);
+      return smoothstep(0.0, 0.3, uPaperK * 1.8 - r - (n - 0.5) * 0.5);
+    }`;
 
   const FOG = /* glsl */`
     uniform vec3 uFogCol; uniform float uFogDen;
@@ -232,7 +261,7 @@ async function boot() {
       uniforms: { uTime: U.uTime, uTop: { value: new THREE.Color('#020203') }, uHor: { value: new THREE.Color('#131117') }, uFogCol: U.uFogCol,
         uMoon: { value: 0 }, uMoonDisc: { value: 0 }, uMoonDir: { value: new THREE.Vector3(0, 0.25, -1).normalize() }, uMoonBig: { value: 5.2 }, uMoonTex: { value: moonTex },
         uCloud: { value: 0 }, uPunch: { value: 0 }, uPunchHot: { value: 0 }, uBlast: { value: 0 }, uPunchDir: { value: new THREE.Vector3(0, 1, 0) }, uClr: { value: 0 }, uClrDir: { value: new THREE.Vector3(0, 1, 0) },
-        uFire: { value: 0 }, uFireK: { value: 14 }, uFireDir: { value: new THREE.Vector3(0, 1, 0) } },
+        uFire: { value: 0 }, uFireK: { value: 14 }, uFireDir: { value: new THREE.Vector3(0, 1, 0) }, uPaperRT: U.uPaperRT },
       vertexShader: /* glsl */`
         varying vec3 vDir;
         void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -244,13 +273,14 @@ async function boot() {
         float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
         float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vn(p); p *= 2.03; a *= 0.5; } return s; }
+        uniform float uPaperRT;   // (w87) 1 while drawn for the paper pass: light would be read as ink there, so the moon's light is left out
         void main() {
           vec3 d = normalize(vDir);
           float h = d.y;
           vec3 col = mix(uHor, uTop, smoothstep(-0.02, 0.5, h));
           float az = atan(d.x, -d.z);
           float n = fbm(vec2(az * 2.2 + uTime * 0.004, h * 5.0 + uTime * 0.002));
-          col *= (0.7 + 0.6 * n) * (1.0 + 0.6 * uMoon);
+          col *= (0.7 + 0.6 * n) * (1.0 + 0.6 * uMoon * (1.0 - uPaperRT));
           // (5の5) all four lit: the clouds tear open around the moon. A ragged hole (edge pushed by the cloud noise) widens
           // with uMoon, its torn edges catch silver light, and the moon with a soft halo sits inside it.
           float ang = acos(clamp(dot(d, uMoonDir), -1.0, 1.0));
@@ -264,11 +294,11 @@ async function boot() {
           float rimC = (uClr > 0.001 && uClr < 3.9) ? smoothstep(0.12, 0.0, abs(eC - uClr + 0.04)) * (0.4 + n) : 0.0;
           open = max(open, clr);
           float rim = uMoon * smoothstep(0.09, 0.0, abs(e - r + 0.03)) * (0.4 + n);
-          col += uMoon * n * n * vec3(0.10, 0.10, 0.12) * exp(-ang * ang * 3.0);
-          col = mix(col, vec3(0.018, 0.022, 0.038), open);
-          col += rim * (1.0 - clr) * vec3(0.16, 0.16, 0.19);
-          col += rimC * (uPunchHot * vec3(0.5, 0.22, 0.07) + vec3(0.13, 0.13, 0.16) + uBlast * vec3(1.0, 0.86, 0.62));
-          col += uBlast * (1.0 - open) * (0.25 + n) * exp(-aC * aC * 2.5) * vec3(0.75, 0.62, 0.42);
+          col += uMoon * (1.0 - uPaperRT) * n * n * vec3(0.10, 0.10, 0.12) * exp(-ang * ang * 3.0);
+          col = mix(col, vec3(0.018, 0.022, 0.038) * (1.0 - 0.8 * uPaperRT), open);   // (w87b) on paper the cleared night sky was read as a grey wash over the whole sheet: there it is as dark as the ground (bare paper)
+          col += rim * (1.0 - clr) * (1.0 - uPaperRT) * vec3(0.16, 0.16, 0.19);
+          col += rimC * (1.0 - uPaperRT) * (uPunchHot * vec3(0.5, 0.22, 0.07) + vec3(0.13, 0.13, 0.16) + uBlast * vec3(1.0, 0.86, 0.62));   // (w87b) not on paper
+          col += uBlast * (1.0 - uPaperRT) * (1.0 - open) * (0.25 + n) * exp(-aC * aC * 2.5) * vec3(0.75, 0.62, 0.42);
           // stars in the cleared sky
           float st = open > 0.0 ? step(0.9965, h21(floor(vec2(az * 260.0, h * 260.0)))) : 0.0;
           col += open * st * vec3(0.55, 0.58, 0.7) * (0.6 + 0.4 * sin(uTime * 3.0 + az * 900.0));
@@ -302,16 +332,25 @@ async function boot() {
             float hole = uPunch > 0.001 ? smoothstep(uPunch - 0.06, uPunch, eP) : 1.0;
             float rimW = 0.12 + 0.22 * min(uPunch, 1.5);
             float rimP = uPunch > 0.001 ? smoothstep(rimW, 0.0, eP - uPunch) * step(uPunch - 0.06, eP) : 0.0;
-            float aF = acos(clamp(dot(d, uFireDir), -1.0, 1.0)), fl = uFire * exp(-aF * aF * uFireK);
+            float aF = acos(clamp(dot(d, uFireDir), -1.0, 1.0)), fl = uFire * exp(-aF * aF * uFireK) * (1.0 - uPaperRT);   // (w87b) on paper the fire's light on the clouds was a red-brown wash over the sheet
             vec3 cc = vec3(0.05, 0.048, 0.056) * (0.5 + 0.9 * cn) + fl * vec3(1.0, 0.42, 0.13) * (0.4 + cn)
-              + rimP * (uPunchHot * vec3(1.0, 0.55, 0.2) + uMoon * vec3(0.3, 0.3, 0.36) + uBlast * vec3(1.0, 0.86, 0.62)) + uBlast * exp(-aP * aP * 2.0) * vec3(0.8, 0.66, 0.45) * (0.3 + cn) + uMoon * exp(-ang * 2.2) * vec3(0.1, 0.1, 0.12) * cn;
+              + (1.0 - uPaperRT) * (rimP * (uPunchHot * vec3(1.0, 0.55, 0.2) + uMoon * vec3(0.3, 0.3, 0.36) + uBlast * vec3(1.0, 0.86, 0.62)) + uBlast * exp(-aP * aP * 2.0) * vec3(0.8, 0.66, 0.45) * (0.3 + cn) + uMoon * exp(-ang * 2.2) * vec3(0.1, 0.1, 0.12) * cn);   // (w87b) on paper every light on the clouds (fire, hot rim, burst, moon) was read as a red-brown or black wash: left out there
             float ca = cv * hole * uCloud;
+            // (w87e, owner 2026-12-12 "雲が分かりにくい") on paper a flat grey wash did not read as cloud: the shapes get a
+            // dark ink rim along their edge and a light wash inside (sumi-e clouds)
+            // (w87h, owner 2026-12-13 "雲もまだわかりにくい") the soft rims came out of the paper pass as grey blobs (it outlines
+            // only sharp steps): now each cloud is a body with a hard edge (the pass draws its outline), a darker band just
+            // inside it, a pale wash within and one inner curl; bare paper between the bodies
+            float body = smoothstep(0.455, 0.462, cn);
+            float band = body * (1.0 - smoothstep(0.47, 0.5, cn));
+            float curl = smoothstep(0.585, 0.59, cn) * (1.0 - smoothstep(0.6, 0.615, cn));
+            ca = mix(ca, hole * uCloud * smoothstep(-0.05, 0.14, h) * (0.16 * body + 0.3 * band + 0.5 * curl), uPaperRT);
             mL *= 1.0 - hole * smoothstep(0.0, 0.25, cn) * smoothstep(-0.05, 0.14, h) * min(1.0, uCloud * 1.02);   // (w45) dense: no peeking
-            col += mL * uMoonDisc; mL = vec3(0.0);
+            col += mL * uMoonDisc * (1.0 - uPaperRT); mL = vec3(0.0);
             col = mix(col, cc, ca);
             col += fl * vec3(0.5, 0.2, 0.06) * 0.3 * (1.0 - ca);
           }
-          col += mL * uMoonDisc;
+          col += mL * uMoonDisc * (1.0 - uPaperRT);
           col = mix(col, uFogCol, smoothstep(0.05, -0.1, h));
           gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
@@ -565,7 +604,7 @@ async function boot() {
           float near;
           vec3 L = lampLight(vW, N, V, uGloss, near);
           vec3 base = uColor;
-          float edgeHi = 0.0, sclV = 0.0, zBel = 0.0, zH = 0.5, zSh = 0.0, zId = 0.5, zZone = 1.0, zStr = 0.0, zKeel = 0.0, zLip = 0.0, zWash = 1.0, zFine = 0.0, zPore = 0.0, zEnd = 1.0;
+          float sMk = 0.0, edgeHi = 0.0, sclV = 0.0, zBel = 0.0, zH = 0.5, zSh = 0.0, zId = 0.5, zZone = 1.0, zStr = 0.0, zKeel = 0.0, zLip = 0.0, zWash = 1.0, zFine = 0.0, zPore = 0.0, zEnd = 1.0;
           #ifdef SCALES
             float th = vUv.y;
             // (墨龍 6) after the opening the belly is about a third of the girth (reviewer N2: a wider band read as a hose)
@@ -797,6 +836,83 @@ async function boot() {
             #endif
             col = mix(vec3(0.008, 0.007, 0.007), vec3(0.5, 0.04, 0.025) * (0.25 + lev), shuW);
           #endif
+          #ifdef SUMI
+          if (uShapeK > 0.0) {
+            // (w81 suiboku, owner: "a dragon painted in ink, leaping out of the painting") after the opening the dragon's
+            // materials are repainted here in one place: tone is ink density on paper, not light. Two washes follow the
+            // form (each pooling darker at its wet edge), the paper is left bare on the planes that face the light, a
+            // brush line of uneven width runs round every edge that turns away and breaks dry, and the scale relief
+            // becomes hooked strokes. No gloss, no rim. Detail is crisp at the head and hands and dissolves down the coil
+            float sE = abs(dot(N, V));
+            float sG = ikN(gl_FragCoord.xy * 0.3) * 0.6 + ikN(gl_FragCoord.xy * 1.1) * 0.4;   // the paper's fibre, fixed on the sheet
+            float sW = ikN(vec2(vUv.x * uSegs * 0.5, vUv.y * 3.0)) * 0.6 + ikN(vec2(vUv.x * uSegs * 1.7 + 3.0, vUv.y * 9.0)) * 0.4;   // how wet the brush was
+            float away = 0.0;
+            #ifdef SCALES
+              away = smoothstep(0.3, 0.95, vUv.x);   // down the coil the painting loosens
+            #endif
+            float sL = dot(N, normalize(vec3(0.3, 0.85, 0.4))) * 0.5 + 0.5;
+            float sS = ikN(vec2(vUv.x * uSegs * 0.4, vUv.y * 64.0)) * 0.65 + ikN(vec2(vUv.x * uSegs * 1.3, vUv.y * 170.0)) * 0.35;   // the brush's hairs, along the form
+            #ifdef HEAD
+              // the skull's uv fans out from the snout, so its brush texture is taken from the sheet instead
+              sS = ikN(gl_FragCoord.xy * vec2(0.018, 0.16)) * 0.75 + sG * 0.25; sW = mix(sW, ikN(gl_FragCoord.xy * 0.02 + 7.0), 0.6);
+            #endif
+            float sT = sL - 0.2 * (1.0 - sE) + (0.36 + 0.2 * away) * (sW - 0.5) + 0.06 * (sG - 0.5) + 0.14 * lampW;
+            // (w81 round 3, owner: "much more abstract") the dragon is a mass of deep ink. Paper only flashes where the
+            // dry brush skipped over the planes that face the light; between the two lies one grey half-tone wash, and
+            // the scales are left as a few hooked strokes inside the flashes (fewer down the coil)
+            #ifdef HEAD
+              // the head is the heaviest ink from every side: paper only in a few sharp patches on the planes that face
+              // up, and a grey wash on what faces the viewer so it never drops out of the dark room
+              float fl = smoothstep(0.64, 0.8, sT + 0.2 * (sS - 0.5)) * smoothstep(0.38, 0.6, sW);
+              float bris = smoothstep(0.15, 0.5, sS + 0.35 * (sG - 0.5));
+              float mid = 1.3 * smoothstep(0.3, 0.9, sE) * smoothstep(0.25, 0.8, sS) * (0.35 + 0.65 * sW);
+            #else
+              float fl = smoothstep(0.58, 0.76, sT + 0.32 * (sS - 0.5));
+              float bris = smoothstep(0.3, 0.58, sS + 0.35 * (sG - 0.5));
+              float mid = smoothstep(0.36, 0.6, sT) * (0.45 + 0.55 * sS);
+            #endif
+            float lw = 0.3 + 0.34 * sW;
+            float line = 1.0 - smoothstep(lw * 0.45, lw, sE);
+            float mark = max(zSh, sMk) * (1.0 - 0.75 * away);
+            float lightK = (0.9 * fl * bris + 0.2 * mid * (1.0 - fl)) * (1.0 - line) * (1.0 - 0.9 * mark);
+            #ifdef HEAD
+              // its outline is drawn the other way round: a dry paper-white stroke along the edges that turn away
+              lightK = max(0.9 * fl * bris + 0.2 * mid * (1.0 - fl), 0.7 * (1.0 - smoothstep(0.1, 0.34 + 0.2 * sW, sE)) * smoothstep(0.3, 0.6, sS + 0.3 * (sW - 0.5))) * (1.0 - 0.9 * mark);
+            #endif
+            float sD = clamp(1.0 - lightK + 0.05 * (sG - 0.5), 0.0, 1.0);
+            #ifdef SCALES
+            { // (w81 round 3, owner's reference: "the scales aren't rigid") the body is not built from the plate relief
+              // at all here: it is a pale wash with loose hand-drawn crescents, heavy black along the back where the
+              // crescents are left as paper, thinning to grey wash down the coil
+              vec3 Ns = normalize(vN);
+              float eS = abs(dot(Ns, V)), lS = dot(Ns, normalize(vec3(0.3, 0.85, 0.4))) * 0.5 + 0.5;
+              float a5 = abs(vUv.y < 0.5 ? vUv.y : vUv.y - 1.0);   // 0 on the spine line, 0.5 on the belly line
+              float dn = 1.0 - smoothstep(0.03, 0.6, vUv.x);       // ink is densest behind the head
+              vec2 cg = vec2(vUv.y * 9.0, vUv.x * uSegs * 0.8);
+              cg += 0.5 * vec2(ikN(cg * 0.55) - 0.5, ikN(cg * 0.55 + 9.0) - 0.5);   // the hand wanders
+              cg.x += mod(floor(cg.y), 2.0) * 0.5;
+              vec2 cf = fract(cg); float ch = ikH(floor(cg) + 3.0);
+              float cd = length(vec2(cf.x - 0.5, cf.y)), cr = 0.5 + 0.1 * ch;
+              float cw = (0.05 + 0.1 * ch) * (0.35 + 0.65 * smoothstep(0.0, 0.7, 1.0 - abs(cf.x - 0.5) * 2.0));   // a stroke: full in the middle, lifting at both ends
+              float cres = (1.0 - smoothstep(cw * 0.4, cw, abs(cd - cr))) * step(0.12, ch + 0.5 * dn) * (0.55 + 0.45 * smoothstep(0.3, 0.6, sS));
+              cres *= 1.0 - smoothstep(0.34, 0.43, a5);
+              float cin = smoothstep(cr, 0.05, cd) * (1.0 - smoothstep(0.34, 0.43, a5));   // each scale pools a little ink at its root
+              float dark = smoothstep(0.3, 0.1, a5 + 0.26 * (sW - 0.5) - 0.1 * dn + 0.16 * away);
+              float shadeW = smoothstep(0.6, 0.3, lS + 0.25 * (sW - 0.5)) * 0.34;
+              float pale = 0.1 + shadeW + 0.2 * cin * (0.4 + 0.6 * dn) + cres * (0.3 + 0.5 * dn) * (1.0 - 0.6 * away);
+              float blk = 0.96 - cres * 0.8 - 0.4 * smoothstep(0.6, 0.82, sS) * smoothstep(0.5, 0.7, lS);   // dry-brush skips in the black
+              float lwS = 0.2 + 0.22 * sW;
+              float lnS = (1.0 - smoothstep(lwS * 0.4, lwS, eS)) * (0.55 + 0.45 * smoothstep(0.25, 0.6, sS)) * (1.0 - 0.5 * away);
+              sD = clamp(max(mix(pale, blk, dark), 0.92 * lnS) + 0.05 * (sG - 0.5), 0.0, 1.0);
+              sE = eS; sL = lS;
+            }
+            #endif
+            vec3 pap = vec3(0.93, 0.89, 0.81) * (0.5 + 0.28 * sL) + uLampCol * lampW * 0.06;
+            vec3 sumi = pap * pow(1.0 - sD, 1.4) + vec3(0.004, 0.004, 0.005);
+            sumi += vec3(0.42, 0.045, 0.02) * pow(1.0 - sE, 2.6) * (0.35 + 0.65 * sW) * 0.12;   // a breath of the eyes' red on the edges that turn away
+            col = mix(col, sumi, uShapeK);
+          }
+          #endif
           col = applyFog(col, length(vW - cameraPosition));
           #ifndef SAC
             { vec3 gd = uGemP - vW; float gl = length(gd), ga = uGemK * exp(-max(gl - uGemR, 0.0) / (uGemR * 2.6));   // (墨龍 16 w69) the jewel warms the ink near it
@@ -820,7 +936,7 @@ async function boot() {
       for (let i = 0; i < n; i++) { this.T.push(new THREE.Vector3()); this.N.push(new THREE.Vector3()); this.B.push(new THREE.Vector3()); }
       this.r = new Float32Array(n);
       for (let i = 0; i < n; i++) this.r[i] = rfn(n > 1 ? i / (n - 1) : 0);
-      this.relief = 0; this.rh = null; this.nose = false;   // nose: the first span closes to a round end
+      this.relief = 0; this.rh = null; this.nose = false; this.sculpt = null; this.skK = 0;   // (w81) sculpt(u, nx, ny, nz) -> radius x   // nose: the first span closes to a round end
       if (relief) { this.rh = new Float32Array(nn); for (let q = 0; q < nn; q++) this.rh[q] = relief(q / (nn - 1)); }
       this.cs = new Float32Array(M * 2);
       for (let j = 0; j < M; j++) { const th = (j / m) * Math.PI * 2; this.cs[j * 2] = Math.cos(th); this.cs[j * 2 + 1] = Math.sin(th); }
@@ -860,7 +976,7 @@ async function boot() {
         N[i].normalize();
         B[i].crossVectors(T[i], N[i]);
       }
-      const pos = this.pos, nor = this.nor, sub = this.sub, cs = this.cs, nn = this.nn, rh = this.relief > 0 ? this.rh : null;
+      const pos = this.pos, nor = this.nor, sub = this.sub, cs = this.cs, nn = this.nn, rh = this.relief > 0 ? this.rh : null, sk = this.skK > 0 ? this.sculpt : null, skK = this.skK;
       for (let q = 0; q < nn; q++) {
         const i = Math.min(n - 1, (q / sub) | 0), f = (q - i * sub) / sub;
         let px, py, pz, ax, ay, az, bx, by, bz, r;
@@ -884,9 +1000,17 @@ async function boot() {
         for (let j = 0; j < M; j++) {
           const c = cs[j * 2], sn = cs[j * 2 + 1];
           const nx = ax * c + bx * sn, ny = ay * c + by * sn, nz = az * c + bz * sn;
-          const k = (q * M + j) * 3;
-          pos[k] = px + nx * r; pos[k + 1] = py + ny * r; pos[k + 2] = pz + nz * r;
+          const k = (q * M + j) * 3, rr = sk ? r * (1 + (sk(q / (nn - 1), nx, ny, nz) - 1) * skK) : r;
+          pos[k] = px + nx * rr; pos[k + 1] = py + ny * rr; pos[k + 2] = pz + nz * rr;
           nor[k] = nx; nor[k + 1] = ny; nor[k + 2] = nz;
+        }
+      }
+      if (sk) {   // a sculpted surface needs its real normals; the duplicated seam column gets one shared normal
+        this.geo.computeVertexNormals();
+        for (let q = 0; q < nn; q++) {
+          const a = q * M * 3, b = (q * M + m) * 3;
+          let x = nor[a] + nor[b], y = nor[a + 1] + nor[b + 1], z = nor[a + 2] + nor[b + 2]; const l = 1 / (Math.hypot(x, y, z) || 1);
+          x *= l; y *= l; z *= l; nor[a] = nor[b] = x; nor[a + 1] = nor[b + 1] = y; nor[a + 2] = nor[b + 2] = z;
         }
       }
       this.geo.attributes.position.needsUpdate = true;
@@ -915,6 +1039,95 @@ async function boot() {
       q[a] = q[a + 3] = n.x; q[a + 1] = q[a + 4] = n.y; q[a + 2] = q[a + 5] = n.z;
     }
     done() { this.geo.attributes.position.needsUpdate = true; this.geo.attributes.normal.needsUpdate = true; }
+  }
+
+  // (w81) several lofted tubes in one mesh (a limb: arm and palm, fingers, talons, spur). Unlike Strand, every ring is an
+  // ellipse set on a "dorsal" direction given per spine point (no parallel transport, so a muscle or a knuckle stays on
+  // its side of the limb), and a static profile table pushes single vertices out (muscle bellies, knuckles, pads).
+  // spec: { n, sub, m, kind, cx, L, ra(u), rb(u), prof(u, cos, sin) | null, capB }. ra: radius toward the dorsal side,
+  // rb: across; cx: scale columns on half the girth, L: nominal length (both only feed the scale lattice aLim.x);
+  // capB: the last capB of the length closes to a round end. uv = (along, around; 0 = the dorsal line)
+  class Loft {
+    constructor(specs, mat) {
+      let nv = 0, ni = 0;
+      this.tubes = specs.map((s) => {
+        const nn = (s.n - 1) * s.sub + 1, M = s.m + 1;
+        const t = { n: s.n, sub: s.sub, nn, M, off: nv, ra: new Float32Array(nn), rb: new Float32Array(nn), pf: s.prof ? new Float32Array(nn * M) : null, c: new Float32Array(nn * 3), d: new Float32Array(nn * 3), cs: new Float32Array(M * 2) };
+        nv += nn * M; ni += (nn - 1) * s.m * 6; return t;
+      });
+      this.pos = new Float32Array(nv * 3); this.nor = new Float32Array(nv * 3);
+      const uv = new Float32Array(nv * 2), lim = new Float32Array(nv * 2), idx = new Uint16Array(ni);
+      let ii = 0;
+      this.tubes.forEach((t, k) => {
+        const s = specs[k], M = t.M; let v = 0;
+        for (let j = 0; j < M; j++) { const th = (j / s.m) * Math.PI * 2; t.cs[j * 2] = Math.cos(th); t.cs[j * 2 + 1] = Math.sin(th); }
+        for (let q = 0; q < t.nn; q++) {
+          const u = q / (t.nn - 1), ce = s.capB ? Math.max(0, (u - 1 + s.capB) / s.capB) : 0, cap = Math.sqrt(Math.max(0, 1 - ce * ce));
+          t.ra[q] = s.ra(u) * cap; t.rb[q] = s.rb(u) * cap;
+          if (q) v += (s.L / (t.nn - 1)) / Math.max(1e-4, Math.PI * Math.sqrt(s.ra(u) * s.rb(u)) / (s.cx || 4));
+          for (let j = 0; j < M; j++) {
+            const a = t.off + q * M + j;
+            uv[a * 2] = u; uv[a * 2 + 1] = j / s.m; lim[a * 2] = v; lim[a * 2 + 1] = s.kind;
+            if (t.pf) t.pf[q * M + j] = s.prof(u, t.cs[j * 2], t.cs[j * 2 + 1]);
+          }
+        }
+        for (let q = 0; q < t.nn - 1; q++) for (let j = 0; j < s.m; j++) {
+          const a = t.off + q * M + j, b = a + 1, c = a + M, d = c + 1;
+          idx[ii++] = a; idx[ii++] = b; idx[ii++] = c; idx[ii++] = b; idx[ii++] = d; idx[ii++] = c;
+        }
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.setAttribute('aLim', new THREE.BufferAttribute(lim, 2));
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      this.geo = g; this.mesh = new THREE.Mesh(g, mat); this.mesh.frustumCulled = false;
+    }
+    // tube k along the spine points P, dorsal directions D (one per spine point), radii x g
+    set(k, P, D, g = 1) {
+      const t = this.tubes[k], { n, sub, nn, M, c, d, cs, pf } = t, pos = this.pos;
+      for (let q = 0; q < nn; q++) {
+        const i = Math.min(n - 2, (q / sub) | 0), f = (q - i * sub) / sub, f2 = f * f, f3 = f2 * f, o = q * 3;
+        const p0 = P[Math.max(i - 1, 0)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(i + 2, n - 1)], Da = D[i], Db = D[i + 1];
+        const w0 = -0.5 * f3 + f2 - 0.5 * f, w1 = 1.5 * f3 - 2.5 * f2 + 1, w2 = -1.5 * f3 + 2 * f2 + 0.5 * f, w3 = 0.5 * f3 - 0.5 * f2;
+        c[o] = p0.x * w0 + p1.x * w1 + p2.x * w2 + p3.x * w3; c[o + 1] = p0.y * w0 + p1.y * w1 + p2.y * w2 + p3.y * w3; c[o + 2] = p0.z * w0 + p1.z * w1 + p2.z * w2 + p3.z * w3;
+        d[o] = Da.x + (Db.x - Da.x) * f; d[o + 1] = Da.y + (Db.y - Da.y) * f; d[o + 2] = Da.z + (Db.z - Da.z) * f;
+      }
+      for (let q = 0; q < nn; q++) {
+        const a = Math.max(q - 1, 0) * 3, b = Math.min(q + 1, nn - 1) * 3, o = q * 3;
+        let tx = c[b] - c[a], ty = c[b + 1] - c[a + 1], tz = c[b + 2] - c[a + 2]; const tl = 1 / (Math.hypot(tx, ty, tz) || 1);
+        tx *= tl; ty *= tl; tz *= tl;
+        let ux = d[o], uy = d[o + 1], uz = d[o + 2]; const dt = ux * tx + uy * ty + uz * tz;
+        ux -= tx * dt; uy -= ty * dt; uz -= tz * dt;
+        let ul = Math.hypot(ux, uy, uz);
+        if (ul < 1e-5) { ux = ty; uy = -tx; uz = 1e-3; ul = Math.hypot(ux, uy, uz); }
+        ux /= ul; uy /= ul; uz /= ul;
+        const sx = ty * uz - tz * uy, sy = tz * ux - tx * uz, sz = tx * uy - ty * ux, ra = t.ra[q] * g, rb = t.rb[q] * g;
+        for (let j = 0; j < M; j++) {
+          const e = pf ? pf[q * M + j] : 1, ca = cs[j * 2] * ra * e, sa = cs[j * 2 + 1] * rb * e, w = (t.off + q * M + j) * 3;
+          pos[w] = c[o] + ux * ca + sx * sa; pos[w + 1] = c[o + 1] + uy * ca + sy * sa; pos[w + 2] = c[o + 2] + uz * ca + sz * sa;
+        }
+      }
+    }
+    // normals from the neighbouring vertices (the seam column shares its normal with column 0)
+    done() {
+      const pos = this.pos, nor = this.nor;
+      for (const t of this.tubes) {
+        const { nn, M, off } = t, m = M - 1;
+        for (let q = 0; q < nn; q++) {
+          const qa = Math.max(q - 1, 0), qb = Math.min(q + 1, nn - 1);
+          for (let j = 0; j < M; j++) {
+            const jj = j % m, A = (off + qa * M + jj) * 3, B = (off + qb * M + jj) * 3, C = (off + q * M + (jj + m - 1) % m) * 3, E = (off + q * M + (jj + 1) % m) * 3, o = (off + q * M + j) * 3;
+            const ax = pos[B] - pos[A], ay = pos[B + 1] - pos[A + 1], az = pos[B + 2] - pos[A + 2], bx = pos[E] - pos[C], by = pos[E + 1] - pos[C + 1], bz = pos[E + 2] - pos[C + 2];
+            let nx = by * az - bz * ay, ny = bz * ax - bx * az, nz = bx * ay - by * ax, l = Math.hypot(nx, ny, nz);
+            if (l < 1e-12) { const sg = q === 0 ? -1 : 1; nx = ax * sg; ny = ay * sg; nz = az * sg; l = Math.hypot(nx, ny, nz) || 1; }   // a closed end: along the spine
+            nor[o] = nx / l; nor[o + 1] = ny / l; nor[o + 2] = nz / l;
+          }
+        }
+      }
+      this.geo.attributes.position.needsUpdate = true; this.geo.attributes.normal.needsUpdate = true;
+    }
   }
 
   // (墨龍 5, owner: "whiskers and hair fluttering in flight") the dragon's speed blows every hair chain back and makes it
@@ -948,11 +1161,11 @@ async function boot() {
   await __Y('dragon');
   // ---------------------------------------------------------------- dragon
   const dragon = new THREE.Group();
-  const _mc = new THREE.Vector3(), _md = new THREE.Vector3(), _mw = new THREE.Vector3(), _mq0 = new THREE.Vector3(), _mq1 = new THREE.Vector3();
+  const _mc = new THREE.Vector3(), _md = new THREE.Vector3(), _mw = new THREE.Vector3(), _mq0 = new THREE.Vector3(), _mq1 = new THREE.Vector3(), _mx = new THREE.Vector3();
   scene.add(dragon);
-  const N = Q.spine, SEG = 0.19 * DS;   // 2026-12-10 owner: as long as a real dragon (about 2.5x the old 72 x 0.15)
+  const N = Q.spine, SEG = 0.19 * DS, SEG_K = 0.68;   // (w80) owner: the room body is about 0.68x as long (the opening keeps SEG)   // 2026-12-10 owner: as long as a real dragon (about 2.5x the old 72 x 0.15)
   // sumi ink body (#14110e-#1e1a16), faint cool-grey rim; horns and whiskers are dark ink with a muted gold line
-  const bodyMat = inkMat({ color: '#1e1a16', gloss: 0.55, rim: 0.13, rimCol: '#9aa0aa', defines: { SCALES: 1, WCLIP: 1 }, segs: N });
+  const bodyMat = inkMat({ color: '#1e1a16', gloss: 0.55, rim: 0.13, rimCol: '#9aa0aa', defines: { SUMI: 1, SCALES: 1, WCLIP: 1 }, segs: N });
   // (軽く w76) the room's scales make the body program ~5x slower to build (2.2 s on Iris Xe). The opening (shapeK = 0) draws
   // with a small copy (SCALES_OLD leaves the room-only code out); the full program, unchanged, shares the same uniforms, is
   // built in the background after boot, and the body switches to it once ready. shapeK is held at 0 until then.
@@ -995,22 +1208,22 @@ async function boot() {
         a = mix(a, aN, uShapeK);
         if (a < 0.01 || vDist < uIntroCut) discard;   // (5の7) cut with the body near the lens
         vec3 fc = mix(uInk, uShu, 0.3 * vUv.y * (1.0 - rib));
-        vec3 fcN = uInk * 0.75 + uSil * (0.42 * smoothstep(cutN - 0.1, cutN - 0.035, vUv.y) + 0.06 * n1(s * 19.0 + 1.0) * smoothstep(0.0, 0.5, vUv.y));
+        vec3 fcN = uInk * 0.75 + uSil * (0.16 * smoothstep(cutN - 0.1, cutN - 0.035, vUv.y) + 0.06 * n1(s * 19.0 + 1.0) * smoothstep(0.0, 0.5, vUv.y));
         fc = mix(fc, fcN, uShapeK);   // (墨龍 16 w70)
         gl_FragColor = vec4(applyFog(fc * (1.0 - 0.7 * uIntroK), vDist), a);
         #include <colorspace_fragment>
       }`,
   });
-  const plainMat = inkMat({ color: '#1a1612', gloss: 0.5, rim: 0.13, rimCol: '#9aa0aa' });
-  const headMat = inkMat({ color: '#1a1612', gloss: 0.5, rim: 0.13, rimCol: '#9aa0aa', defines: { HEAD: 1 } });   // (頭と口 ③) skull and jaw: own light in the opening
-  const hairMat = inkMat({ color: '#14110e', gloss: 0.2, rim: 0.22, rimCol: '#a8915e', defines: { TIPU: 1 }, accent: '#5c4c32' });
-  const hornMat = inkMat({ color: '#4a3d2c', gloss: 0.55, rim: 0.45, rimCol: '#c8ad72' });   // (墨龍 6) old-bone claws (the horns use antlerMat)
+  const plainMat = inkMat({ color: '#1a1612', gloss: 0.5, rim: 0.13, rimCol: '#9aa0aa', defines: { SUMI: 1 } });
+  const headMat = inkMat({ color: '#1a1612', gloss: 0.5, rim: 0.13, rimCol: '#9aa0aa', defines: { SUMI: 1, HEAD: 1 } });   // (頭と口 ③) skull and jaw: own light in the opening
+  const hairMat = inkMat({ color: '#14110e', gloss: 0.2, rim: 0.22, rimCol: '#a8915e', defines: { SUMI: 1, TIPU: 1 }, accent: '#5c4c32' });
+  const hornMat = inkMat({ color: '#4a3d2c', gloss: 0.55, rim: 0.45, rimCol: '#c8ad72', defines: { SUMI: 1 } });   // (墨龍 6) old-bone claws (the horns use antlerMat)
   const HS = DS * (TALL0 ? 0.95 : 1.05);   // head scale
   // the tail runs out to a point (the tube has no end cap, so it must never end at a visible width)
   const radius = (u) => DS * (0.27 + 0.07 * smooth(0, 0.1, u)) * (1 - 0.9 * smooth(0.16, 1, u)) * Math.sqrt(1 - 0.996 * Math.pow(Math.max(0, (u - 0.84) / 0.16), 2));
   // (墨龍 6) dragon silhouette after the opening: a slim neck, the girth peaking around the forelegs-to-mid body, then
   // a long taper to the tail (the old profile was one even tube and read as an eel). The opening keeps the old profile.
-  const radiusD = (u) => DS * (0.2 + 0.24 * smooth(0, 0.28, u)) * (1 - 0.88 * smooth(0.32, 1, u)) * Math.sqrt(1 - 0.996 * Math.pow(Math.max(0, (u - 0.84) / 0.16), 2));
+  const radiusD = (u) => 1.2 * DS * (0.27 + 0.17 * smooth(0, 0.28, u)) * (1 - 0.88 * smooth(0.32, 1, u)) * Math.sqrt(1 - 0.996 * Math.pow(Math.max(0, (u - 0.84) / 0.16), 2));
   function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 
   // 32 sides and 4 rings per spine point: in the opening the body passes within a unit of the lens. The relief follows
@@ -1286,16 +1499,17 @@ async function boot() {
   sacUpdate();
   // eye: amber iris with a dark rim and a vertical slit pupil, plus a sharp specular highlight (pole = gaze direction)
   const eyeMat = new THREE.ShaderMaterial({
-    uniforms: { uFogCol: U.uFogCol, uFogDen: U.uFogDen },
+    uniforms: { uFogCol: U.uFogCol, uFogDen: U.uFogDen, uShapeK: SHAPE_K },
     vertexShader: /* glsl */`
       varying vec3 vP; varying vec3 vNv; varying float vDist;
       void main() { vP = normalize(position); vNv = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vDist = -mv.z; gl_Position = projectionMatrix * mv; }`,
     fragmentShader: /* glsl */`
       ${FOG}
-      varying vec3 vP; varying vec3 vNv; varying float vDist;
+      varying vec3 vP; varying vec3 vNv; varying float vDist; uniform float uShapeK;
       void main() {
         float a = acos(clamp(vP.y, -1.0, 1.0));           // angle from the gaze pole
         vec3 iris = mix(vec3(0.85, 1.0, 1.0), vec3(0.05, 0.55, 1.0), smoothstep(0.05, 0.75, a)) * 1.3;   // (墨龍) glaring gold
+        iris = mix(iris, mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.035, 0.015), smoothstep(0.0, 0.55, a)) * 1.7, uShapeK);   // (w81 round 3) crimson in the room
         float ring = smoothstep(1.05, 1.3, a);
         vec3 col = mix(iris, vec3(0.05, 0.03, 0.02), ring);
         float slit = 1.0 - smoothstep(0.06, 0.11, abs(vP.z) / max(0.2, 1.0 - a * 0.9));
@@ -1335,9 +1549,9 @@ async function boot() {
   });
   // a keel from the frown back over the crown
   tube(head, headMat, [[0, 0.19, 0.27], [0, 0.265, 0.15], [0, 0.275, -0.02], [0, 0.24, -0.22]], (u) => 0.004 + 0.024 * Math.sin(Math.PI * Math.min(1, 0.15 + u * 0.85)), 12, 7, [1, 0, 0]);
-  const antlerMat = inkMat({ color: '#5a5d64', gloss: 0.65, rim: 0.2, rimCol: '#aab0bc', defines: { TIPU: 1, HEAD: 1 }, accent: '#4a3f30' });
+  const antlerMat = inkMat({ color: '#5a5d64', gloss: 0.65, rim: 0.2, rimCol: '#aab0bc', defines: { SUMI: 1, TIPU: 1, HEAD: 1 }, accent: '#4a3f30' });
   // (墨龍 10b, test variant: B big head + lit eyes + big grey-ink antlers) parts the head pass scales / re-inks after the opening only (shapeK > 0)
-  const H10 = { horns: [], tufts: [], glows: [], c0: antlerMat.uniforms.uColor.value.clone(), c1: new THREE.Color().setRGB(0.62, 0.64, 0.7), cfg: {"name": "B big head + lit eyes + big grey-ink antlers", "headK": 1.0, "glowOp": 0.5, "glowS": 0.22, "hornS": 1.0, "hornCol": [0.62, 0.64, 0.7], "maneS": 1.0, "maneCol": [0.42, 0.45, 0.52]} };
+  const H10 = { horns: [], tufts: [], glows: [], c0: antlerMat.uniforms.uColor.value.clone(), c1: new THREE.Color().setRGB(0.62, 0.64, 0.7), cfg: {"name": "B big head + lit eyes + big grey-ink antlers", "headK": 0.45, "glowOp": 0.5, "glowS": 0.22, "hornS": 1.0, "hornCol": [0.62, 0.64, 0.7], "maneS": 1.0, "maneCol": [0.42, 0.45, 0.52]} };
   [-1, 1].forEach((s) => {
     // the eye sits sunk under the brow ridge, so only a narrow lit slit of it shows
     const socket = new THREE.Group(); socket.position.set(s * EYE_X, EYE_Y, EYE_Z); socket.rotation.set(0, s * EYE_YAW, s * EYE_ROLL, 'YXZ'); socket.scale.set(0.95 * EYE_S, 0.5 * EYE_S, 0.45 * EYE_S); head.add(socket);   // (墨龍) bigger, opener eye
@@ -1420,11 +1634,14 @@ async function boot() {
 
   // (墨龍 5, 2026-12-10 owner: "no mane, the body looks bare") a mane of ink tufts runs from behind the head down the
   // neck and along the back to ~85% of the spine, on both sides of the crest, streaming back and lifting with speed
-  const backMane = [];
+  const backMane = [], MANE_K = 1.0, MANE_W = 1.0;
+  const maneEnv = (u) => DS * (1.3 + 1.2 * (1 - smooth(0.02, 0.6, u)) + 0.9 * smooth(0.72, 0.97, u));   // (w80) owner: "too independent"
+  let maneRi = 400;   // (w80) uv rows for the crossing ribbons (own hair hashes)
+  const maneX = (MK) => [-1, 1].map((d) => { const rb = new Ribbon(MK, backManeMat), uv = rb.geo.attributes.uv, ri = maneRi++; for (let k = 0; k < MK; k++) { uv.setY(k * 2, ri); uv.setY(k * 2 + 1, ri + 0.999); } uv.needsUpdate = true; rb.mesh.frustumCulled = false; return { rb, tw: d * (1.05 + 0.3 * hrng()) }; });   // (w80) room-only growth of the back mane
   const backManeMat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: maneMat.uniforms, vertexShader: maneMat.vertexShader,
-    fragmentShader: maneMat.fragmentShader.replace('gl_FragColor = vec4(applyFog(uInk * (1.0 - 0.7 * uIntroK), vDist), a);',
-      'vec3 hc = mix(uInk, vec3(0.2, 0.215, 0.24), smoothstep(0.35, 0.9, vUv.x) * (0.6 + 0.4 * h1(hair + 9.0))); hc += vec3(0.03, 0.034, 0.042) * smoothstep(0.25, 0.0, abs(f - 0.5)) * smoothstep(0.5, 0.85, vUv.x); a *= 1.0 - 0.4 * smoothstep(0.8, 1.0, vUv.x); gl_FragColor = vec4(applyFog(hc * (1.0 - 0.7 * uIntroK), vDist), a);'),
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { ...maneMat.uniforms, uRoomK: { value: 0 }, uFace: { value: new THREE.Color().setRGB(...H10.cfg.maneCol) } }, vertexShader: maneMat.vertexShader,
+    fragmentShader: maneMat.fragmentShader.replace('uniform float uIntroCut;', 'uniform float uIntroCut; uniform float uRoomK; uniform vec3 uFace;').replace('gl_FragColor = vec4(applyFog(uInk * (1.0 - 0.7 * uIntroK), vDist), a);',
+      'vec3 hc = mix(uInk, vec3(0.2, 0.215, 0.24), smoothstep(0.35, 0.9, vUv.x) * (0.6 + 0.4 * h1(hair + 9.0))); hc += vec3(0.03, 0.034, 0.042) * smoothstep(0.25, 0.0, abs(f - 0.5)) * smoothstep(0.5, 0.85, vUv.x); vec3 fc = uFace * (0.12 + 0.88 * smoothstep(0.05, 0.65, vUv.x)) * (0.35 + 0.65 * h1(hair + 9.0)) * (0.6 + 0.4 * smoothstep(0.5, 0.1, abs(f - 0.5))); float sb = h1(hair * 7.0 + floor(f * 5.0) + 31.0), sk = smoothstep(0.25, 0.9, vUv.x) * step(0.45, sb) * (0.5 + 0.5 * sin(vUv.x * (30.0 + 40.0 * sb) + sb * 40.0)); float st = h1(hair + 9.0); vec3 sc = mix(vec3(0.015, 0.014, 0.016), vec3(0.5, 0.47, 0.42) * (0.45 + 0.55 * st), step(0.66, st) * smoothstep(0.0, 0.3, vUv.x)); sc *= 0.55 + 0.45 * smoothstep(0.1, 0.5, abs(f - 0.5) + 0.25 * sb); hc = mix(hc, sc, uRoomK); a *= 1.0 - 0.4 * smoothstep(0.8, 1.0, vUv.x); a *= 1.0 - uRoomK * 0.75 * sk; gl_FragColor = vec4(applyFog(hc * (1.0 - 0.7 * uIntroK), vDist), a);'),
   });
   {
     // (reviewer 5-1) clumps of 2-3 thin locks at uneven spacing and very different lengths, instead of an even comb
@@ -1440,10 +1657,30 @@ async function boot() {
           for (let k = 0; k < MK; k++) { uv.setY(k * 2, ri); uv.setY(k * 2 + 1, ri + 0.999); }
           uv.needsUpdate = true;
           rb.mesh.frustumCulled = false;
-          backMane.push({ rb, s, u: Math.min(0.86, uu + (hrng() - 0.5) * 0.012), off: (hrng() - 0.5) * 0.5,
+          const u0 = Math.min(0.86, uu + (hrng() - 0.5) * 0.012);
+          backMane.push({ rb, x: maneX(MK), s, u: u0, env: maneEnv(u0) * (0.85 + 0.3 * hrng()), off: (hrng() - 0.5) * 0.5,
             len: DS * 0.900 * (1.7 - 1.25 * f) * (0.55 + 0.9 * hrng()),   /* (墨龍 16) */ w: DS * (0.055 + 0.035 * hrng()) * (1 - 0.45 * f), seed: hrng() * 10 });
         }
       }
+    }
+    const fillN = small ? 16 : 36;
+    for (let j = 0; j < fillN; j++) for (const s of [-1, 1]) {
+      const rb = new Ribbon(MK, backManeMat), uv = rb.geo.attributes.uv, ri = 40 + backMane.length;
+      for (let k = 0; k < MK; k++) { uv.setY(k * 2, ri); uv.setY(k * 2 + 1, ri + 0.999); }
+      uv.needsUpdate = true; rb.mesh.frustumCulled = false;
+      const u0 = 0.015 + 0.875 * (j + 0.5 * (s > 0 ? 1 : 0) + (hrng() - 0.5) * 0.4) / fillN;
+      backMane.push({ rb, x: maneX(MK), s, u: u0, env: maneEnv(u0) * (0.8 + 0.35 * hrng()), off: (hrng() - 0.5) * 0.6, tail: true,
+        len: 0, w: DS * (0.06 + 0.03 * hrng()), seed: hrng() * 10 });
+    }
+    // (w80) owner: "only the face has a lush mane, the body feels lacking" -> a tuft at the tail tip (room only: grows with shapeK)
+    const tailN = small ? 3 : 6;
+    for (let j = 0; j < tailN; j++) for (const s of [-1, 1]) {
+      const rb = new Ribbon(MK, backManeMat), uv = rb.geo.attributes.uv, ri = 40 + backMane.length;
+      for (let k = 0; k < MK; k++) { uv.setY(k * 2, ri); uv.setY(k * 2 + 1, ri + 0.999); }
+      uv.needsUpdate = true; rb.mesh.frustumCulled = false;
+      const u0 = 0.9 + 0.075 * j / Math.max(1, tailN - 1);
+      backMane.push({ rb, x: maneX(MK), s, u: u0, env: maneEnv(u0) * (0.85 + 0.3 * hrng()), off: (hrng() - 0.5) * 0.8, tail: true,
+        len: DS * 1.1 * (0.6 + 0.8 * hrng()), w: DS * (0.06 + 0.04 * hrng()), seed: hrng() * 10 });
     }
   }
 
@@ -1473,36 +1710,138 @@ async function boot() {
   // (墨龍 9e, test variant: E thin limbs, big hands and talons, suiboku body wash) after the opening only (shapeK > 0): thinner tapering limbs, elbow back and
   // wrist forward like a cat's foreleg, an angular bend, three hooked talons fanned out, a ragged ink flame at the elbow,
   // pale matte value. Materials and tufts are made the first time shapeK > 0, so the opening keeps 7's ids and programs.
-  const L9 = {"hindR": 1.15, "lenK": 1.55, "r": [0.1450, 0.1276, 0.1116, 0.0986, 0.0899, 0.0798, 0.0725, 0.0696, 0.0783, 0.0870], "rootB": 0.45, "rootN": 0.25, "hindScale": 0.9, "swing": 0.06, "fore": [{"e": [0.22, 0.18, -0.18], "w": [0.1, 0.14, 0.4], "f": [0.03, 0.07, 0.16]}, {"e": [0.22, 0.3, -0.32], "w": [0.04, 0.26, 0.14], "f": [0.03, 0.12, 0.08]}], "hind": [{"e": [0.22, 0.3, -0.32], "w": [0.04, 0.26, 0.14], "f": [0.03, 0.12, 0.08]}, {"e": [0.22, 0.18, -0.18], "w": [0.08, 0.16, 0.34], "f": [0.03, 0.07, 0.14]}], "clawR": 0.07, "clawLen": 0.740, "spread": 1.000, "hook": 2.6, "spurR": 0.0, "limbMat": {"col": [0.5, 0.53, 0.58], "lev": 0.085, "rootA": 0.0, "rootB": 0.3, "band": 0.0, "bandN": 1.0, "tipInk": 0.0, "edge": 0.12, "tipCol": [0, 0, 0], "tipK": 0.0}, "clawMat": {"col": [0.1, 0.09, 0.085], "lev": 0.5, "rootA": -1.0, "rootB": -0.5, "band": 0.0, "bandN": 1.0, "tipInk": 0.0, "edge": 0.3, "tipCol": [0.72, 0.74, 0.78], "tipK": 1.0}, "tuftE": 5, "tuftW": 0, "tuftLen": 0.62, "tuftW_": 0.1, "wLen": 0.0, "wW": 0.0, "frontShift": 0.05};
+  const L9 = {"hindR": 1.15, "lenK": 1.55, "r": [0.3000, 0.3000, 0.2700, 0.2100, 0.1600, 0.1700, 0.1500, 0.1250, 0.1200, 0.1250], "rootB": 0.45, "rootN": 0.25, "hindScale": 0.9, "swing": 0.06, "fore": [{"e": [0.22, 0.18, -0.18], "w": [0.1, 0.14, 0.4], "f": [0.03, 0.07, 0.16]}, {"e": [0.22, 0.3, -0.32], "w": [0.04, 0.26, 0.14], "f": [0.03, 0.12, 0.08]}], "hind": [{"e": [0.22, 0.3, -0.32], "w": [0.04, 0.26, 0.14], "f": [0.03, 0.12, 0.08]}, {"e": [0.22, 0.18, -0.18], "w": [0.08, 0.16, 0.34], "f": [0.03, 0.07, 0.14]}], "clawR": 0.062, "clawLen": 0.520, "spread": 0.300, "hook": 1.9, "spurR": 1.0, "limbMat": {"scale": 1, "col": [0.5, 0.53, 0.58], "lev": 0.085, "rootA": -1.0, "rootB": -0.5, "band": 0.0, "bandN": 1.0, "tipInk": 0.0, "edge": 0.12, "tipCol": [0, 0, 0], "tipK": 0.0}, "clawMat": {"col": [0.1, 0.09, 0.085], "lev": 0.5, "rootA": -1.0, "rootB": -0.5, "band": 0.0, "bandN": 1.0, "tipInk": 0.0, "edge": 0.3, "tipCol": [0.8, 0.72, 0.52], "tipK": 1.0}, "tuftE": 7, "tuftW": 0, "tuftLen": 1.05, "tuftW_": 0.15, "wLen": 0.0, "wW": 0.0, "frontShift": 0.05};
   let L9m = null, l9Ri = 600;
   const _l9a = new THREE.Vector3(), _l9b = new THREE.Vector3(), _l9c = new THREE.Vector3(), _l9d = new THREE.Vector3(), _l9e = new THREE.Vector3();
+  // (w81 rebuild) one material for the whole limb mesh. The body's own scale helpers (sclL / sclH) are compiled in, so
+  // the arm and fingers carry the same overlapping, tilted, keeled scales as the coil, with the body's pale bone plates
+  // on the inner side, and the talons and the elbow spur are old horn (vLim.y: 0 arm, 1 finger, 2 horn)
   function l9Mats() {
     if (L9m) return L9m;
-    const anchor = '          col = applyFog(col, length(vW - cameraPosition));';
-    const mk = (o, c) => {
-      const m = inkMat({ ...o, defines: { LIMB: 1 } });
-      if (m.fragmentShader.split(anchor).length !== 2) throw new Error('limb anchor');
-      m.fragmentShader = m.fragmentShader.replace(anchor, "          #ifdef LIMB\n            // (\u58a8\u9f8d 9) limbs as pale strokes left in the ink (bone / old gold), matte: lighter than the body and the night\n            // around them, ink only at the root (it comes out of the coil) and on the side that turns away (brush edge)\n            { float e = abs(dot(N, V)), br = ikN(vec2(vUv.x * 9.0, vUv.y * 5.0 + vUv.x * 3.0));\n              float wrap = 0.6 + 0.4 * max(dot(N, normalize(uKey)), 0.0) + 0.15 * N.y;\n              float band = 1.0 - uBand * smoothstep(0.55, 0.8, fract(vUv.x * uBandN)) * smoothstep(0.15, 0.3, vUv.x);\n              vec3 pale = uLimbCol * uLimbLev * wrap * band * (0.88 + 0.12 * br) + uLampCol * lampW * 0.03;\n              pale *= mix(uEdge, 1.0, smoothstep(0.12, 0.62 + 0.12 * br, e));   // dark brush outline, lighter wash inside\n              pale = mix(pale, uColor * 0.5, uTipInk * smoothstep(0.55, 1.0, vUv.x));\n              pale = mix(pale, uTipCol * wrap, uTipK * smoothstep(0.7, 0.92, vUv.x));\n              col = mix(col, pale, smoothstep(uRootA, uRootB, vUv.x) * uShapeK); }\n          #endif\n" + anchor);
-      m.uniforms.uLimbCol = { value: new THREE.Vector3(...c.col) }; m.uniforms.uLimbLev = { value: c.lev };
-      m.uniforms.uRootA = { value: c.rootA }; m.uniforms.uRootB = { value: c.rootB }; m.uniforms.uBand = { value: c.band };
-      m.uniforms.uBandN = { value: c.bandN }; m.uniforms.uTipInk = { value: c.tipInk }; m.uniforms.uEdge = { value: c.edge ?? 0.4 }; m.uniforms.uTipCol = { value: new THREE.Vector3(...(c.tipCol || [0, 0, 0])) }; m.uniforms.uTipK = { value: c.tipK || 0 };
-      m.fragmentShader = 'uniform vec3 uLimbCol; uniform vec3 uTipCol; uniform float uLimbLev, uRootA, uRootB, uBand, uBandN, uTipInk, uEdge, uTipK;\n' + m.fragmentShader;
-      return m;
-    };
-    L9m = { limb: mk({ color: '#1a1612', gloss: 0.5, rim: 0.13, rimCol: '#9aa0aa' }, L9.limbMat), claw: mk({ color: '#4a3d2c', gloss: 0.55, rim: 0.45, rimCol: '#c8ad72' }, L9.clawMat) };
+    const m = inkMat({ color: '#1a1612', gloss: 0.5, rim: 0.13, rimCol: '#9aa0aa', defines: { SUMI: 1, LIMB: 1 } });
+    const swap = (src, a, b) => { if (src.split(a).length !== 2) throw new Error('limb anchor: ' + a.slice(0, 40)); return src.replace(a, b); };
+    m.vertexShader = 'attribute vec2 aLim; varying vec2 vLim;\n' + swap(m.vertexShader, 'vUv = uv;', 'vUv = uv; vLim = aLim;');
+    let fs = swap(m.fragmentShader, '#if defined(SCALES) && !defined(SCALES_OLD)   // (', '#if (defined(SCALES) && !defined(SCALES_OLD)) || defined(LIMB)   // (');
+    fs = swap(fs, '          #ifdef SUMI\n          if (uShapeK > 0.0) {', /* glsl */`
+          #ifdef LIMB
+          { float kind = vLim.y, v = vLim.x, th = vUv.y;
+            float sg = th < 0.5 ? th : th - 1.0, a = abs(sg);   // 0 on the dorsal line, 0.5 on the inner line
+            vec3 Lk = normalize(vec3(0.3, 0.85, 0.4)), sil = vec3(0.6, 0.66, 0.76);
+            float wpx = length(dFdx(vW));
+            if (kind > 1.5) {
+              // horn: a dark sheath where it leaves the skin, old ivory toward the point, grain running with the curve,
+              // the brush's dark edge on the side that turns away
+              float u = vUv.x, e = abs(dot(N, V));
+              float gr = ikN(vec2(th * 16.0, u * 2.5)) * 0.6 + ikN(vec2(th * 44.0, u * 6.0)) * 0.4;
+              float rg = (0.5 + 0.5 * sin(u * 42.0 + 4.0 * gr)) * (1.0 - smoothstep(0.08, 0.5, u));   // growth rings at the root
+              float df = max(dot(N, Lk), 0.0), sp = pow(max(dot(N, normalize(Lk + V)), 0.0), 40.0);
+              vec3 bone = mix(vec3(0.17, 0.15, 0.13), vec3(0.84, 0.8, 0.71), smoothstep(0.0, 0.65, u));
+              float lev = (0.03 + 0.19 * df + 0.1 * pow(smoothstep(0.15, 0.9, e), 1.5)) * (0.7 + 0.6 * gr) * (1.0 - 0.3 * rg);
+              col = bone * lev * mix(0.2, 1.0, smoothstep(0.08, 0.42, e)) + sil * 0.3 * sp * smoothstep(0.1, 0.4, u);
+              float nr2; col += min(lampLight(vW, N, V, uGloss, nr2), vec3(1.5)) * 0.2 * bone * (0.5 + 0.5 * gr) + uLampCol * lampW * 0.02;
+              sMk = 0.5 * rg + 0.5 * (1.0 - smoothstep(0.0, 0.3, u));
+            } else {
+              float fin = step(0.5, kind);
+              vec4 inf = vec4(0.0); vec3 det = vec3(0.0); vec2 p = vec2(0.0);
+              float shd = 0.0, hit = 0.0, hgt = 0.0, wl = 0.0, lod = 0.0, zId = 0.5, zBel = 0.0, zEnd = 1.0, zt = 0.95;
+              if (a < mix(0.1, 0.17, fin)) {   // a row of keeled scutes down the back of the arm; broad ones over each finger
+                p = vec2(sg * mix(8.5, 4.0, fin) + 0.5, v * mix(0.78, 0.6, fin) + 0.31);
+                hit = sclL(p, vec2(0.4, 0.6), vec4(mix(0.62, 0.74, fin), 1.3, mix(1.0, 0.35, fin), 0.0), 3.0, shd, inf);
+                if (hit > 0.5) { lod = length(fwidth(p)); hgt = 1.25 * sclH(inf, mix(0.6, 0.25, fin), lod, det); zt = 0.7; } }
+              if (hit < 0.5 && a < 0.4) {   // shield scales, free tips toward the hand
+                p = vec2(a * mix(6.0, 3.0, fin), v);
+                hit = sclL(p, vec2(0.3, mix(2.1, 1.1, fin)), vec4(0.66, 1.16, 0.6, 0.5), 0.0, shd, inf);
+                if (hit > 0.5) { lod = length(fwidth(p)); hgt = sclH(inf, 0.3, lod, det); zt = a > 0.24 ? 1.25 : 0.95; } }
+              if (hit > 0.5) { wl = wpx / max(length(dFdx(p)), 1e-5); zId = inf.w; }
+              else if (a < 0.37) { hgt = 0.0; zId = 0.0; shd = max(shd, 0.6); }   // bare skin between the layers
+              else {   // the inner side: pale bone plates across the band, free edge toward the hand and bowed
+                float tb = (th - 0.5) / 0.13;
+                float vp = v * mix(0.8, 0.55, fin); vp += 0.4 * (ikN(vec2(vp * 0.8, 3.7)) - 0.5);
+                float bw = vp + 0.42 * tb * tb;
+                float n = floor(bw), f = bw - n, rl = smoothstep(0.8, 1.0, f);
+                float endK = 1.0 - smoothstep(0.55, 1.05, abs(tb));
+                lod = length(fwidth(vec2(tb * 0.3, bw)));
+                hgt = (0.12 + 0.88 * pow(smoothstep(0.0, 0.8, f), 1.3)) * sqrt(max(1.0 - rl * rl, 0.0)) * (0.45 + 0.55 * endK);
+                shd = max(shd, 1.0 - smoothstep(0.0, 0.3, f));
+                det = vec3(smoothstep(0.6, 0.84, f) * (1.0 - smoothstep(0.93, 1.0, f)), 0.0, 0.0);
+                wl = wpx / max(length(dFdx(bw)), 1e-5) * 0.7; zId = ikH(vec2(n * 5.7, 2.3)); zBel = 1.0; zEnd = endK; }
+              // the relief bends the normal, as on the body
+              float hw = 0.22 * hgt * wl;
+              vec3 dpx = dFdx(vW), dpy = dFdy(vW), r1 = cross(dpy, N), r2 = cross(N, dpx);
+              float det3 = dot(dpx, r1);
+              vec2 gh = vec2(dFdx(hw), dFdy(hw)); gh *= 1.0 - smoothstep(0.9, 1.5, length(gh) / max(wpx, 1e-6));
+              N = normalize(abs(det3) * N - sign(det3) * (gh.x * r1 + gh.y * r2));
+              // the body's suiboku: ink-black scales picked out in silver, pale plates lit on the lip
+              float e = abs(dot(N, V)), up = smoothstep(-0.2, 0.9, N.y);
+              float dr = ikN(vec2(v * 0.35, th * 40.0)) * 0.6 + ikN(vec2(v * 1.1, th * 90.0)) * 0.4;
+              float tone = 0.004 + 0.05 * pow(smoothstep(0.3, 0.9, e), 1.6) * (0.25 + 0.75 * up) * (0.65 + 0.35 * (0.75 * hgt - 0.05)) * (0.8 + 0.4 * dr);
+              vec3 ink = vec3(0.92, 0.9, 0.86) * tone + uLampCol * lampW * 0.02;
+              float sp = pow(max(dot(N, normalize(Lk + V)), 0.0), 26.0), df = max(dot(N, Lk), 0.0), fz = pow(1.0 - e, 3.0);
+              float pick = step(0.9, fract(zId * 13.7));
+              float wash = 0.62 + 0.76 * (ikN(vec2(v * 0.11, sg * 5.0)) * 0.6 + ikN(vec2(v * 0.37 + 5.0, sg * 13.0)) * 0.4);
+              float alb = (0.4 + 0.95 * hgt) * (0.55 + 0.8 * zId + 0.6 * pick) * wash * zt * (1.0 - 0.45 * det.y) * (1.0 + 0.9 * det.z);
+              float glint = pow(max(dot(reflect(-V, N), uKey), 0.0), 12.0);
+              vec3 cb = 1.5 * ink * alb + sil * ((0.022 * df * df + 0.2 * sp + 0.07 * fz * smoothstep(-0.2, 0.6, N.y)) * (0.7 + 0.6 * zId) * zt + 0.06 * det.z * (0.25 + 0.75 * df));
+              cb *= 1.0 - 0.8 * shd;
+              cb += vec3(0.6, 0.65, 0.73) * 1.8 * (0.045 + 0.22 * glint + 0.06 * smoothstep(-0.2, 0.8, N.y)) * det.x * (0.5 + zId) * smoothstep(0.2, 0.6, dr + 0.2);
+              vec3 pale = mix(vec3(0.7, 0.68, 0.64), vec3(0.58, 0.61, 0.66), zId);
+              float lb = 0.03 + 0.15 * df + 0.1 * pow(smoothstep(0.2, 0.9, e), 1.5) + 0.03 * smoothstep(0.0, -0.8, N.y);
+              vec3 cp = 0.8 * pale * lb * (0.22 + hgt) * (0.7 + 0.6 * zId) * (0.8 + 0.4 * wash) * (0.4 + 0.6 * zEnd) + sil * (0.2 * sp + 0.05 * det.x * (0.3 + 0.7 * df)) * (0.5 + 0.5 * zEnd);
+              cp *= 1.0 - 0.88 * shd;
+              cp *= 0.7 + 0.3 * smoothstep(0.3, 0.75, dr + 0.3);
+              float nr2; vec3 L2 = min(lampLight(vW, N, V, uGloss, nr2), vec3(1.5));
+              vec3 lmp = L2 * mix(vec3(0.085) * alb, 0.2 * pale * (0.25 + 0.75 * hgt) * (0.4 + 0.6 * zEnd), zBel) * (1.0 - 0.7 * shd);
+              col = mix(cb, cp, zBel) + lmp + uLampCol * lampW * 0.02 * zBel;
+              sMk = max(0.9 * shd, 0.85 * det.x * (1.0 - zBel));
+            } }
+          #endif
+          #ifdef SUMI
+          if (uShapeK > 0.0) {`);
+    m.fragmentShader = 'varying vec2 vLim;\n' + fs;
+    L9m = { limb: m };
     return L9m;
   }
-  function l9Mat(lg) {   // shapeK 0 (the opening) leaves 7's materials in place
-    const on = shapeK > 0, M = on ? l9Mats() : null;
-    const ml = on ? M.limb : plainMat, mc = on ? M.claw : hornMat;
-    if (lg.st.mesh.material !== ml) lg.st.mesh.material = ml;
-    lg.claws.forEach((c, k) => {
-      if (c.mesh.material !== mc) c.mesh.material = mc;
-      if (on && k === 3) for (let q = 0; q < c.r.length; q++) c.r[q] = lg.c0[q] + (lg.c1[q] * L9.spurR - lg.c0[q]) * shapeK;
-    });
+  // (w81 rebuild) owner: "carve them like the scales; make them look like a dragon out of a myth". The drawn limb is no
+  // longer a tube with sticks: one Loft per leg holds a muscled arm that ends in a broad flat palm, four knuckled
+  // fingers, four hooked horn talons and a spur off the elbow. Built the first time shapeK > 0 (the opening keeps 7's
+  // strands, ids and programs). Arm u: 0 shoulder, 0.444 elbow, 0.778 wrist, 1 the front of the palm
+  const L9F = { az: [-1.0, -0.34, 0.34, 1.0], lat: [-1, -0.36, 0.36, 1], len: [0.9, 1.1, 1.12, 0.92], gaz: [-2.2, -0.75, 0.75, 2.2] };
+  function l9Build(lg) {
+    const tk = DS * (lg.front ? 1 : L9.hindR), sc = DS * L9.lenK * (lg.front ? 1 : L9.hindScale);
+    const bump = (u, c, w) => Math.exp(-((u - c) / w) * ((u - c) / w));
+    const key = (K) => (u) => { let i = 0; while (i < K.length - 2 && u > K[i + 1][0]) i++; return K[i][1] + (K[i + 1][1] - K[i][1]) * smooth(K[i][0], K[i + 1][0], u); };
+    // mean radius, and how deep the section is (dorsal to inner) against its width
+    const aR = key([[0, 0.3], [0.08, 0.33], [0.25, 0.27], [0.4, 0.2], [0.52, 0.215], [0.66, 0.16], [0.778, 0.105], [0.87, 0.125], [0.95, 0.135], [1, 0.12]]);
+    const aE = key([[0, 1], [0.25, 1.1], [0.444, 1.05], [0.55, 1.18], [0.74, 1.05], [0.8, 0.9], [0.9, 0.56], [1, 0.52]]);
+    const arm = { n: 10, sub: 4, m: 18, kind: 0, cx: 6, L: 0.95 * sc, capB: 0.07, ra: (u) => tk * aR(u) * aE(u), rb: (u) => tk * aR(u) / aE(u),
+      prof: (u, c, s) => {
+        const bk = Math.max(0, c), fr = Math.max(0, -c);
+        let k = 1 + 0.2 * bump(u, 0.2, 0.1) * bk + 0.14 * bump(u, 0.25, 0.08) * fr;              // triceps behind, biceps in front
+        k += 0.42 * bump(u, 0.444, 0.035) * bk * bk * bk;                                            // the point of the elbow
+        k += 0.16 * bump(u, 0.55, 0.07) * bk + 0.1 * bump(u, 0.56, 0.08) * fr;                      // forearm bellies
+        k += 0.14 * bump(u, 0.778, 0.03) * s * s;                                                    // wrist bones
+        k += 0.32 * bump(u, 0.95, 0.035) * bk * (0.75 + 0.25 * Math.cos(s * 7));                     // the knuckle row along the front of the palm
+        return k;
+      } };
+    const fR = (u) => tk * (0.072 - 0.026 * u);
+    const finger = { n: 5, sub: 3, m: 10, kind: 1, cx: 3, L: 0.4 * sc, capB: 0.1, ra: fR, rb: (u) => fR(u) * 1.08,
+      prof: (u, c) => 1 + (0.26 * bump(u, 0.25, 0.08) + 0.36 * bump(u, 0.5, 0.07) + 0.24 * bump(u, 0.75, 0.06)) * (0.35 + 0.65 * Math.max(0, c))
+        + 0.16 * (bump(u, 0.37, 0.08) + bump(u, 0.63, 0.07) + bump(u, 0.9, 0.08)) * Math.max(0, -c) };   // knuckles above, pads below
+    const tR = (u) => tk * (0.064 * Math.pow(1 - u, 0.8) * (0.6 + 0.4 * smooth(0, 0.12, u)) + 0.001);
+    const talon = { n: 5, sub: 3, m: 8, kind: 2, cx: 3, L: 0.3 * sc, ra: tR, rb: (u) => tR(u) * 0.6, prof: null };   // a blade: deep in the plane of its curve
+    const sR = (u) => tk * (0.085 * Math.pow(1 - u, 0.9) + 0.001);
+    const spur = { n: 4, sub: 3, m: 8, kind: 2, cx: 3, L: 0.3 * sc, ra: sR, rb: (u) => sR(u) * 0.72, prof: null };
+    lg.loft = new Loft([arm, finger, finger, finger, finger, talon, talon, talon, talon, spur], l9Mats().limb);
+    lg.loft.mesh.visible = false; dragon.add(lg.loft.mesh);
+    const vs = (n) => Array.from({ length: n }, () => new THREE.Vector3());
+    lg.h9 = { ad: vs(10), fp: [0, 1, 2, 3].map(() => vs(5)), fd: [0, 1, 2, 3].map(() => vs(5)), tp: [0, 1, 2, 3].map(() => vs(5)), td: [0, 1, 2, 3].map(() => vs(5)), sp: vs(4), sd: vs(4), tk, sc };
   }
   const _l9up = new THREE.Vector3(), _l9out = new THREE.Vector3(), _l9wd = new THREE.Vector3();
-  function l9Pose(lg, li, r, Ti, Ni, Bi, s, sw, tk) {
+  const _l9hf = new THREE.Vector3(), _l9hu = new THREE.Vector3(), _l9hs = new THREE.Vector3(), _l9el = new THREE.Vector3(), _l9fd = new THREE.Vector3();
+  const L9_FTH = [-0.38, -0.3, 0.45, 1.1], L9_FLN = [0.1, 0.12, 0.1, 0.075];   // finger segments: pitch down (rad), length (x sc)
+  const L9_GPH = [0.35, 0.75, 1.1, 1.42, 1.7], L9_GRR = [0.085, 0.1, 0.1, 0.082, 0.066];   // grip: finger points down the pearl's meridian, height off it (x tk)
+  const L9_GTP = [1.66, 1.9, 2.12, 2.3, 2.45], L9_GTR = [0.058, 0.054, 0.04, 0.022, 0.004];   // grip: the talon closes onto the pearl past its equator
+  function l9Pose(lg, li, r, Ti, Ni, Bi, s, sw, tk, grip) {
     // the limb's "down" leans toward the world's down (across the spine), so a rolled coil does not hold its feet up in the air
     _l9up.copy(Ni);
     _l9wd.set(0, 1, 0).addScaledVector(Ti, -Ti.y);
@@ -1523,27 +1862,67 @@ async function boot() {
       const j = m >= 7 ? 2 : m >= 4 ? 1 : 0, u = (m - JI[j]) / (JI[j + 1] - JI[j]);
       d[m].lerp(_l9a.copy(q[j]).lerp(q[j + 1], u), K);
     }
-    for (let j = 0; j < 4; j++) lg.pts[j].lerp(q[j], K);
-    // talons: three fanned about the body's up through the foot's line, each lifting at the knuckle and hooking down
-    const tp = lg.tp9 || (lg.tp9 = [0, 1, 2, 3].map(() => Array.from({ length: 6 }, () => new THREE.Vector3())));
-    const fd = _l9a.subVectors(q[3], q[2]); if (fd.lengthSq() < 1e-10) fd.copy(Ti); fd.normalize();
+    const pt = lg.pts;
+    for (let j = 0; j < 4; j++) pt[j].lerp(q[j], K);
+    if (!lg.loft) l9Build(lg);
+    const H = lg.h9, lf = lg.loft, g = 0.55 + 0.45 * K, tw = H.tk * g, F = L9F;
+    // the arm: its dorsal side is the outside of the elbow (triceps, the elbow's point, the keeled scute row); over the
+    // wrist it turns to the back of the hand
+    const el = _l9el.copy(pt[0]).add(pt[2]).multiplyScalar(-0.5).add(pt[1]); if (el.lengthSq() < 1e-8) el.copy(Ti).negate(); el.normalize();
+    const fd = _l9fd.subVectors(pt[3], pt[2]); if (fd.lengthSq() < 1e-10) fd.copy(Ti); fd.normalize();
+    const hf = _l9hf.copy(fd).multiplyScalar(0.65).addScaledVector(Ti, 0.6 * (1 - 1.6 * tk)).normalize();
+    const hu = _l9hu.copy(Ni).addScaledVector(hf, -Ni.dot(hf)).normalize(), hs = _l9hs.crossVectors(hf, hu);
+    for (let m = 0; m < 10; m++) H.ad[m].copy(el).lerp(hu, m < 6 ? 0 : m === 6 ? 0.3 : m === 7 ? 0.7 : 1);
+    lf.set(0, d, H.ad, g);
+    const R = DS * 0.3;
+    if (grip) FIN.gemC.copy(pt[3]).addScaledVector(Ni, -(R + 0.07 * H.tk)).addScaledVector(hf, 0.03 * sc);
     for (let c = 0; c < 4; c++) {
-      const spur = c === 3, dir = _l9b.copy(Ti).multiplyScalar(1 - 1.6 * tk).addScaledVector(fd, 0.35).normalize();
-      if (spur) dir.negate().addScaledVector(Bi, s * 0.4).addScaledVector(Ni, -0.3).normalize();
-      else dir.applyAxisAngle(Ni, (c - 1) * C.spread);
-      const dn = _l9c.copy(Ni).negate().addScaledVector(dir, Ni.dot(dir));
-      if (dn.lengthSq() < 1e-8) dn.copy(Ni).negate(); dn.normalize();
-      const L = C.clawLen * sc * (spur ? 0.4 : c === 1 ? 1.1 : 0.95), P_ = tp[c];
-      P_[0].copy(q[3]);
-      for (let m = 1; m < 6; m++) {
-        const th = -0.15 + C.hook * Math.pow((m - 0.5) / 5, 1.4);
-        _l9d.copy(dir).multiplyScalar(Math.cos(th)).addScaledVector(dn, Math.sin(th));
-        P_[m].copy(P_[m - 1]).addScaledVector(_l9d, L / 5);
+      const P = H.fp[c], D = H.fd[c], Q = H.tp[c], E = H.td[c], ln = F.len[c] * sc * g;
+      if (grip) {
+        // the hand closes round the pearl: the palm on top, the fingers down four meridians, the talons hooked in
+        // past the equator
+        const az = F.gaz[c] * s, gh = _l9b.copy(Ti).multiplyScalar(Math.cos(az)).addScaledVector(Bi, Math.sin(az));
+        gh.addScaledVector(Ni, -gh.dot(Ni)).normalize();
+        for (let m = 0; m < 5; m++) {
+          const rr = R + L9_GRR[m] * tw;
+          D[m].copy(Ni).multiplyScalar(Math.cos(L9_GPH[m])).addScaledVector(gh, Math.sin(L9_GPH[m]));
+          P[m].copy(FIN.gemC).addScaledVector(D[m], rr);
+          const rt = R + L9_GTR[m] * tw;
+          E[m].copy(Ni).multiplyScalar(Math.cos(L9_GTP[m])).addScaledVector(gh, Math.sin(L9_GTP[m]));
+          Q[m].copy(FIN.gemC).addScaledVector(E[m], rt);
+        }
+      } else {
+        // an open grasping hand: four fingers splayed from the palm's front edge, each rising to its knuckle, arching
+        // over and coming down on a long hooked talon
+        const ph = F.az[c] * s, a = _l9b.copy(hf).multiplyScalar(Math.cos(ph)).addScaledVector(hs, Math.sin(ph));
+        P[0].copy(pt[3]).addScaledVector(fd, -0.06 * sc * g).addScaledVector(hs, F.lat[c] * s * 0.15 * tw).addScaledVector(hu, -0.01 * tw);
+        let pth = L9_FTH[0];
+        for (let m = 0; m < 5; m++) {
+          const th = m < 4 ? L9_FTH[m] : 1.1, mid = m === 0 ? th : m === 4 ? 1.1 : 0.5 * (pth + th);
+          D[m].copy(hu).multiplyScalar(Math.cos(mid)).addScaledVector(a, Math.sin(mid));
+          if (m < 4) P[m + 1].copy(P[m]).addScaledVector(a, Math.cos(th) * L9_FLN[m] * ln).addScaledVector(hu, -Math.sin(th) * L9_FLN[m] * ln);
+          pth = th;
+        }
+        Q[0].copy(P[4]).addScaledVector(a, -Math.cos(1.1) * 0.035 * ln).addScaledVector(hu, Math.sin(1.1) * 0.035 * ln);
+        for (let m = 0; m < 5; m++) {
+          const th = 0.95 + 1.55 * Math.pow(m / 4, 1.15), ths = 0.95 + 1.55 * Math.pow((m + 0.5) / 4, 1.15);
+          E[m].copy(hu).multiplyScalar(Math.cos(th)).addScaledVector(a, Math.sin(th));
+          if (m < 4) Q[m + 1].copy(Q[m]).addScaledVector(a, Math.cos(ths) * 0.075 * ln).addScaledVector(hu, -Math.sin(ths) * 0.075 * ln);
+        }
       }
+      lf.set(1 + c, P, D, g); lf.set(5 + c, Q, E, g);
     }
+    // a horn spur thrown back off the point of the elbow, curling up
+    { const ua = _l9a.subVectors(pt[1], pt[0]).normalize(), dir = _l9c.copy(el).multiplyScalar(0.8).addScaledVector(ua, 0.6).normalize();
+      H.sp[0].copy(pt[1]).addScaledVector(el, 0.06 * tw);
+      for (let m = 0; m < 4; m++) {
+        H.sd[m].copy(Ni);
+        if (m < 3) { _l9d.copy(dir).addScaledVector(Ni, 0.3 * m).normalize(); H.sp[m + 1].copy(H.sp[m]).addScaledVector(_l9d, 0.1 * sc * g); }
+      }
+      lf.set(9, H.sp, H.sd, g); }
+    lf.done();
     l9Tufts(lg, li, Ti, Ni, Bi, s, sc, q);
   }
-  function l9Talon(lg, k, a) { const P_ = lg.tp9[k]; for (let m = 0; m < 6; m++) a[m].lerp(P_[m], shapeK); }
   function l9Tufts(lg, li, Ti, Ni, Bi, s, sc, q) {
     const C = L9, nE = C.tuftE, nW = C.tuftW;
     if (!nE && !nW) return;
@@ -1583,13 +1962,11 @@ async function boot() {
     // muscled thigh tapering to a slim wrist (sampled densely along a spline so the joints read as curves, not tubes)
     // (墨龍 4, 2026-12-10 owner: "the arms are almost nothing") about 1.7x longer and twice as thick: a heavy shoulder,
     // a forearm that swells again before the wrist, and four big hooked claws, so the limbs read at room distance
-    const st = new Strand(LEG_N, 12, plainMat, (v) => DS * (0.075 + 0.11 * Math.pow(1 - v, 1.5) + 0.045 * Math.sin(Math.PI * Math.min(1, v * 2.2))));
+    const st = new Strand(LEG_N, 16, plainMat, (v) => DS * (0.075 + 0.11 * Math.pow(1 - v, 1.5) + 0.045 * Math.sin(Math.PI * Math.min(1, v * 2.2))), 4);
     dragon.add(st.mesh);
     const claws = [0, 1, 2, 3].map(() => { const c = new Strand(6, 6, hornMat, (v) => DS * (0.05 * Math.pow(1 - v, 1.1) + 0.003)); dragon.add(c.mesh); return c; });
-    // (墨龍 7, owner chose bigger legs) after the opening: about 1.45x thicker, a knotted elbow, heavier claws
-    const r0 = Float32Array.from(st.r), r1 = Float32Array.from(L9.r, (x) => DS * x * (u < 0.3 ? 1 : (L9.hindR || L9.hindScale)));   // (墨龍 9) thin tapering limb
-    const c0 = Float32Array.from(claws[0].r), c1 = Float32Array.from(claws[0].r, (_, q) => DS * (L9.clawR * Math.pow(1 - q / 5, 1.1) + 0.003));   // (墨龍 9) long slim talons
-    legs.push({ r0, r1, c0, c1, i: Math.round(u * (N - 1)), side, st, claws, pts: [0, 1, 2, 3].map(() => new THREE.Vector3()), dense: Array.from({ length: LEG_N }, () => new THREE.Vector3()), tuck: 0, front: u < 0.3 });
+    // (w81 rebuild) after the opening these strands are hidden: the room's limb is the Loft made in l9Build
+    legs.push({ i: Math.round(u * (N - 1)), side, st, claws, pts: [0, 1, 2, 3].map(() => new THREE.Vector3()), dense: Array.from({ length: LEG_N }, () => new THREE.Vector3()), tuck: 0, front: u < 0.3 });
   });
 
   await __Y('ink trail (diffusing ink blots)');
@@ -1607,7 +1984,7 @@ async function boot() {
   trailGeo.setAttribute('aSeed', new THREE.BufferAttribute(trail.seed, 1));
   const trailMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { uPx: U.uPx, uGrow: { value: 2.2 }, uLampPos: U.uLampPos, uLampOn: U.uLampOn, uLampCol: U.uLampCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen },
+    uniforms: { uPx: U.uPx, uGrow: { value: 2.2 }, uLampPos: U.uLampPos, uLampOn: U.uLampOn, uLampCol: U.uLampCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uPaperK: U.uPaperK, uPaperC: U.uPaperC, uPaperRes: U.uPaperRes },
     vertexShader: /* glsl */`
       uniform float uPx; uniform float uGrow;
       attribute float aLife; attribute float aSize; attribute float aSeed;
@@ -1624,6 +2001,8 @@ async function boot() {
       }`,
     fragmentShader: /* glsl */`
       ${FOG}
+      uniform vec2 uPaperRes;
+      ${PAPER_GLSL}
       varying float vLife; varying float vSeed; varying vec3 vLit; varying float vDist;
       float ph(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float pn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -1643,7 +2022,11 @@ async function boot() {
         vec3 core = vec3(0.004, 0.0036, 0.0032);
         vec3 edge = vec3(0.03, 0.028, 0.026) + vLit * 0.03;
         vec3 col = applyFog(mix(core, edge, smoothstep(0.2, 0.9, r)), vDist);
-        gl_FragColor = vec4(col, alpha * 0.62);
+        // (w86) on the paper room the dark smoke is left out (a dark cover over a wash read as a white hole in it);
+        // the painted pass and the ink puffs carry the dragon's wake there
+        float pm = paperMask(gl_FragCoord.xy / uPaperRes);
+        if (pm >= 1.0) discard;
+        gl_FragColor = vec4(col, alpha * 0.62 * (1.0 - pm));
         #include <colorspace_fragment>
       }`,
   });
@@ -1672,6 +2055,962 @@ async function boot() {
     trailGeo.attributes.aSize.needsUpdate = true;
   }
   const rndUnit = (o) => { do { o.set(R0() * 2 - 1, R0() * 2 - 1, R0() * 2 - 1); } while (o.lengthSq() > 1 || o.lengthSq() < 1e-4); return o.normalize(); };
+
+  // ---------------------------------------------------------------- (w81 round 3) room aura + afterimages
+  // Owner: "wrapped in an aura, and when it moves it leaves an afterimage that lingers". Room only: nothing here exists
+  // until shapeK > 0. One pool of camera-facing ink puffs in one draw call, animated on the GPU from their birth data
+  // (the CPU only writes a puff when it is born). kind 0: the aura (ink smoke with an ember edge, rising off the whole
+  // body). kind 1: an afterimage (a still puff left where the body, head or a hand swept sideways; fades over ~2 s).
+  // kind 2: the red streak the eyes leave. Premultiplied blend, so the ember adds light and the smoke covers.
+  const AUR = { n: small ? 1200 : 3000, head: 0, acc: 0, pts: null, prev: null, red: new THREE.Color().setRGB(1.0, 0.07, 0.03), v: new THREE.Vector3(), w: new THREE.Vector3() };
+  function auraInit() {
+    const n = AUR.n, g = new THREE.BufferGeometry();
+    AUR.pos = new Float32Array(n * 3); AUR.vel = new Float32Array(n * 3); AUR.par = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) { AUR.par[i * 4] = -1e4; AUR.par[i * 4 + 1] = 1; }
+    g.setAttribute('position', new THREE.BufferAttribute(AUR.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aVel', new THREE.BufferAttribute(AUR.vel, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aPar', new THREE.BufferAttribute(AUR.par, 4).setUsage(THREE.DynamicDrawUsage));   // birth time, life (s), size, kind + seed
+    AUR.mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { uPx: U.uPx, uT: { value: 0 }, uK: SHAPE_K, uInk: INKM.uK, uPaperK: U.uPaperK, uPaperC: U.uPaperC, uPaperRes: U.uPaperRes, uPaperRT: U.uPaperRT, uSpeck: SPECK },
+      vertexShader: /* glsl */`
+        uniform float uPx; uniform float uT;
+        attribute vec3 aVel; attribute vec4 aPar;
+        varying float vAge; varying float vSeed; varying float vKind;
+        void main() {
+          float age = (uT - aPar.x) / aPar.y, tt = uT - aPar.x;
+          float kind = floor(aPar.w), seed = fract(aPar.w);
+          vec3 p = position + aVel * (1.0 - exp(-tt * 1.6)) / 1.6;
+          float lift = kind < 0.5 ? 1.0 : 0.3;
+          p.y += 0.09 * tt * tt * lift;
+          p.x += 0.05 * sin(tt * 2.3 + seed * 40.0) * tt * lift; p.z += 0.05 * cos(tt * 1.9 + seed * 23.0) * tt * lift;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          float grow = 1.0 + age * (kind > 1.5 ? 0.2 : kind > 0.5 ? 0.9 : 1.7);
+          gl_PointSize = min(aPar.z * grow * uPx / -mv.z, 240.0);
+          if (age <= 0.0 || age >= 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; }   // a dead puff is clipped away (a zero-size point still draws on some GPUs)
+          vAge = age; vSeed = seed; vKind = kind;
+        }`,
+      fragmentShader: /* glsl */`
+        uniform float uK; uniform float uInk; uniform vec2 uPaperRes; uniform float uPaperRT; uniform float uSpeck;
+        varying float vAge; varying float vSeed; varying float vKind;
+        ${PAPER_GLSL}
+        float ph(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float pn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(ph(i), ph(i + vec2(1.0, 0.0)), f.x), mix(ph(i + vec2(0.0, 1.0)), ph(i + vec2(1.0, 1.0)), f.x), f.y); }
+        void main() {
+          if (vAge <= 0.0 || vAge >= 1.0) discard;
+          vec2 c = gl_PointCoord - 0.5;
+          float d = length(c) * 2.0;
+          // ragged, flickering outline: the noise drifts up through the puff as it ages
+          vec2 q = c * 5.0 + vSeed * 31.0 + vec2(0.0, vAge * 2.2);
+          float nz = 0.62 * pn(q) + 0.38 * pn(q * 2.3 + 7.1);
+          float r = d + (nz - 0.5) * (0.55 + 0.5 * vAge);
+          if (r > 1.0) discard;
+          float body = exp(-r * r * 2.6) * (1.0 - smoothstep(0.7, 1.0, r));
+          // a curl: the puff is wound into a scroll that turns slowly and opens as it ages
+          float an = atan(c.y, c.x) * (vSeed > 0.5 ? 1.0 : -1.0) + vSeed * 40.0 + vAge * 2.5;
+          float curl = smoothstep(0.15, 0.75, 0.5 + 0.5 * sin(an - d * (7.0 - 3.0 * vAge)));
+          body *= mix(1.0, curl, 0.8 * smoothstep(0.1, 0.5, d));
+          float fade = smoothstep(0.0, 0.08, vAge) * pow(1.0 - vAge, 1.3);
+          vec3 rgb; float a = 0.0; vec3 dnP = vec3(0.0);
+          if (vKind > 1.5) { rgb = vec3(1.0, 0.08, 0.03) * body * fade * 0.4; dnP = vec3(0.0, 0.75, 0.9) * body * fade * 0.4; }
+          else {
+            // colours are written in display space (no colour-space pass: the blend is premultiplied)
+            float em = pow(1.0 - vAge, 4.0) * (vKind < 0.5 ? 1.0 : 0.3);
+            vec3 ember = vec3(0.6, 0.06, 0.025) * em * body * 0.12;
+            a = body * fade * (vKind < 0.5 ? 0.34 : 0.62) * (0.6 + 0.8 * nz);
+            // grey wash mist: pale at the thin rim, a darker ink heart in the afterimages
+            vec3 smoke = mix(vKind < 0.5 ? vec3(0.4, 0.39, 0.37) : vec3(0.16, 0.155, 0.16), vec3(0.74, 0.72, 0.68), smoothstep(0.15, 0.8, r) * (0.5 + 0.5 * nz));
+            // (w83) over the ink model's paper ground: dark wisps, a little thinner toward the rim
+            smoke = mix(smoke, mix(vec3(0.03, 0.028, 0.032), vec3(0.2, 0.195, 0.19), smoothstep(0.2, 0.9, r) * nz), uInk);
+            a *= mix(1.0, vKind < 0.5 ? 0.8 : 1.15, uInk);
+            rgb = smoke * a + ember * (1.0 - uInk);
+            dnP = (1.0 - mix(vKind < 0.5 ? vec3(0.5, 0.49, 0.48) : vec3(0.04, 0.038, 0.045), vec3(0.62, 0.61, 0.6), smoothstep(0.2, 0.9, r) * nz)) * a;
+          }
+          // (w85) the room is drawn into a linear target while its paper is on; there the puffs are ink laid on the paper
+          // (written as a negative: the paper pass takes it as how much ink lies here)
+          vec4 o = vec4(mix(rgb, a > 0.001 ? pow(rgb / a, vec3(2.2)) * a : pow(rgb, vec3(2.2)), uPaperRT), a);
+          // (w86) ... and it is laid into the paper pass's own ink target (uSpeck 1, added: ink only ever darkens). As a
+          // negative in the room target a puff covered the wash under it and thinned it: the white holes round the dragon.
+          float pm = paperMask(gl_FragCoord.xy / uPaperRes);
+          if (uSpeck > 0.5) { gl_FragColor = vec4(dnP * pm * uK * 0.62, 0.0); return; }   // thinned: the puffs pile up, and the body under them has to stay readable
+          if (pm >= 1.0) discard;
+          gl_FragColor = o * uK * (1.0 - pm);
+        }`,
+    });
+    AUR.pts = new THREE.Points(g, AUR.mat); AUR.pts.frustumCulled = false; AUR.pts.renderOrder = 4; scene.add(AUR.pts);
+  }
+  function auraSpawn(t, x, y, z, vx, vy, vz, size, life, kind) {
+    const i = AUR.head; AUR.head = (AUR.head + 1) % AUR.n;
+    AUR.pos[i * 3] = x; AUR.pos[i * 3 + 1] = y; AUR.pos[i * 3 + 2] = z;
+    AUR.vel[i * 3] = vx; AUR.vel[i * 3 + 1] = vy; AUR.vel[i * 3 + 2] = vz;
+    AUR.par[i * 4] = t; AUR.par[i * 4 + 1] = life; AUR.par[i * 4 + 2] = size; AUR.par[i * 4 + 3] = kind + Math.random() * 0.999;
+  }
+  // a tracked point (head, hand, eye): leaves afterimage puffs along the path it moved this frame
+  function auraTrack(o, key, p, t, dt, size, life, kind, minV) {
+    const q = o[key] || (o[key] = p.clone()), dist = q.distanceTo(p);
+    if (dist > 4) { q.copy(p); return; }   // a jump (a cut, a reset), not motion
+    if (dist > minV * dt) { const n = Math.min(4, Math.max(1, Math.round(dist / (size * 0.45))));
+      for (let k = 0; k < n; k++) { const u = (k + Math.random()) / n; auraSpawn(t, q.x + (p.x - q.x) * u, q.y + (p.y - q.y) * u, q.z + (p.z - q.z) * u, 0, 0, 0, size * (0.8 + 0.4 * Math.random()), life * (0.8 + 0.4 * Math.random()), kind); } }
+    q.copy(p);
+  }
+  function auraStep(dt, t) {
+    if (!AUR.pts) auraInit();
+    const n = Pd.length, v = AUR.v, w = AUR.w;
+    if (!AUR.prev) { AUR.prev = new Float32Array(n * 3); for (let i = 0; i < n; i++) { AUR.prev[i * 3] = Pd[i].x; AUR.prev[i * 3 + 1] = Pd[i].y; AUR.prev[i * 3 + 2] = Pd[i].z; } }
+    const pv = AUR.prev, idt = 1 / Math.max(dt, 1e-3);
+    // the aura: smoke and ember rising off the whole body
+    AUR.acc += dt * (small ? 40 : 100) * (INKM.on ? 0.15 : 1);   // (w87, owner) the mist round the ink dragon got in its way
+    while (AUR.acc >= 1) {
+      AUR.acc -= 1;
+      const i = Math.floor((Math.random() < 0.3 ? 0.62 + 0.38 * Math.random() : Math.random()) * (n - 1)), r = body.r[Math.min(i, N - 1)] + 0.05; v.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+      auraSpawn(t, Pd[i].x + v.x * r * 1.5, Pd[i].y + v.y * r * 1.5, Pd[i].z + v.z * r * 1.5, v.x * 0.22, v.y * 0.15 + 0.22, v.z * 0.22, (0.2 + Math.random() * 0.3) * (0.5 + r * 2.2), 0.9 + Math.random() * 0.9, 0);
+    }
+    // afterimages of the body: where a stretch of it swept sideways (motion along its own length leaves nothing)
+    for (let k = 0, m = small ? 10 : 24; k < m; k++) {
+      const i = Math.floor(Math.random() * (n - 1)), j = i * 3;
+      v.set(Pd[i].x - pv[j], Pd[i].y - pv[j + 1], Pd[i].z - pv[j + 2]).multiplyScalar(idt);
+      if (v.lengthSq() > 900) continue;
+      w.subVectors(Pd[i + 1], Pd[i]).normalize(); v.addScaledVector(w, -v.dot(w));
+      const r = body.r[Math.min(i, N - 1)];
+      if (INKM.on) { if (Math.random() < v.length() * 0.04) auraSpawn(t, pv[j], pv[j + 1], pv[j + 2], 0, 0, 0, r * 1.7 + 0.06, 0.9 + Math.random() * 0.6, 1); }   // (w87) fewer, smaller, shorter
+      else if (Math.random() < v.length() * 0.14) auraSpawn(t, pv[j], pv[j + 1], pv[j + 2], 0, 0, 0, r * 2.9 + 0.1, 2.2 + Math.random() * 1.2, 1);
+    }
+    for (let i = 0; i < n; i++) { pv[i * 3] = Pd[i].x; pv[i * 3 + 1] = Pd[i].y; pv[i * 3 + 2] = Pd[i].z; }
+    // head, hands and eyes leave their own strokes
+    auraTrack(AUR, 'hp', Pd[0], t, dt, INKM.on ? 0.14 : 0.26, INKM.on ? 1.0 : 2.0, 1, 0.8);
+    if (INKM.on) {   // (w82) the model's own hands and eyes
+      for (let i = 0; i < INKM.handW.length; i++) auraTrack(INKM.tr[i], 'ap9', INKM.handW[i], t, dt, 0.13, 1.9, 1, 0.8);
+      for (let i = 0; i < 2; i++) auraTrack(INKM.tr[2 + i], 'ap9', INKM.eyeW[i], t, dt, 0.07, 0.6, 2, 0.9);
+    } else {
+    for (const lg of legs) if (lg.on && lg.pts) auraTrack(lg, 'ap9', lg.pts[3], t, dt, 0.13, 1.9, 1, 0.8);
+    for (const g of H10.glows) { g.getWorldPosition(v); auraTrack(g.userData, 'ap9', v, t, dt, 0.07, 0.6, 2, 0.9); }
+    }
+    const ga = AUR.pts.geometry.attributes; ga.position.needsUpdate = true; ga.aVel.needsUpdate = true; ga.aPar.needsUpdate = true;
+    AUR.mat.uniforms.uT.value = t;
+  }
+
+  // ---------------------------------------------------------------- (w82) the room's dragon: an ink model
+  // Meleagors' "Black Ink Dragon" (CC BY 4.0), reworked in Blender (models/ryu_ink.glb: a 33-joint spine, the realistic
+  // texture washed down to a few tones, flow coordinates along the body in uv1, eye / fur-tip masks in uv2). It is loaded
+  // after boot and only ever drawn in the room (shapeK > 0): its joints ride the same spine (Pd, body.T/N) and head pose
+  // as the procedural dragon, which is hidden while the model is up. If the file does not load, the procedural dragon stays.
+  const INKM = { grp: null, k: 0, on: false, sc: 1, bones: [], inv: [], rad: [], len: 77, eyeR: [], eyeW: [new THREE.Vector3(), new THREE.Vector3()], glows: [],
+    handR: [], handS: [], handW: [new THREE.Vector3(), new THREE.Vector3()], tr: [{}, {}, {}, {}], acc: 0, uK: { value: 0 }, uMode: { value: 0 }, post: null, pass: false, m0: new THREE.Matrix4(), m1: new THREE.Matrix4(), one: new THREE.Vector3(), q: new THREE.Quaternion() };
+  const INK_GLSL = /* glsl */`
+    float nH(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    float nN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(nH(i), nH(i + vec2(1.0, 0.0)), f.x), mix(nH(i + vec2(0.0, 1.0)), nH(i + vec2(1.0, 1.0)), f.x), f.y); }`;
+  const INK_VERT = (fur) => /* glsl */`
+    #include <skinning_pars_vertex>
+    attribute vec2 uv1; attribute vec2 uv2;
+    uniform float uT;
+    varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying vec2 vInk; varying vec2 vMask; varying float vVz;
+    void main() {
+      #include <skinbase_vertex>
+      #include <beginnormal_vertex>
+      #include <skinnormal_vertex>
+      #include <begin_vertex>
+      ${fur ? 'transformed += objectNormal * sin(uT * 2.1 + uv1.x * 90.0 + uv.x * 5.0) * uv2.y * uv2.y * 0.22;   // the loose ends of the strokes stir' : ''}
+      #include <skinning_vertex>
+      vec4 w = modelMatrix * vec4(transformed, 1.0);
+      vW = w.xyz; vN = normalize(mat3(modelMatrix) * objectNormal); vUv = uv; vInk = uv1; vMask = uv2;
+      vVz = -(viewMatrix * w).z;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }`;
+  function inkModelMats(toneTex, furTex) {
+    const uni = { uT: U.uTime, uK: INKM.uK, uMode: INKM.uMode, uFogCol: U.uFogCol, uFogDen: U.uFogDen };
+    // the body: matte ink. Tone is ink density only: the washed texture, slow pools and long streaks that slide down the
+    // body, a broken dark line where the form turns away, dry-brush gaps. No lighting; the one sheen is a thin wet streak
+    // inside the very darkest pools.
+    const bodyM = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide, uniforms: { ...uni, tTone: { value: toneTex } },
+      vertexShader: INK_VERT(false),
+      fragmentShader: /* glsl */`
+        uniform sampler2D tTone; uniform float uT; uniform float uK; uniform float uMode;
+        varying float vVz;
+        ${FOG}
+        ${INK_GLSL}
+        varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying vec2 vInk; varying vec2 vMask;
+        void main() {
+          if (uMode > 1.5) discard;   // (w84) the main view: the painted pass draws the model instead
+          // it soaks in along the body, from the head back
+          float dz = nN(vec2(vInk.x * 70.0, vInk.y * 5.0) + 3.7);
+          if (vInk.x * 0.8 + dz * 0.3 > uK * 1.15) discard;
+          vec3 V = normalize(cameraPosition - vW), N = normalize(vN);
+          float ndv = abs(dot(N, V));
+          if (vMask.x > 0.5 && uMode > 0.5) { gl_FragColor = vec4(1.0, 1.0, vVz, 1.0); return; }
+          if (vMask.x > 0.5) {   // the eyes burn (emissive, not lit)
+            vec3 e = mix(vec3(0.55, 0.02, 0.01), vec3(1.0, 0.3, 0.1), pow(ndv, 2.5)) * (1.1 + 0.15 * sin(uT * 3.1));
+            gl_FragColor = vec4(e, 1.0); return;
+          }
+          float tone = texture2D(tTone, vUv).r;
+          vec2 q = vec2(vInk.x * 30.0 + uT * 0.16, vInk.y * 3.4 + 0.8 * nN(vec2(vInk.x * 11.0, 1.7)));
+          q += vUv * vec2(5.0, 7.0);
+          float flow = 0.6 * nN(q) + 0.4 * nN(q * vec2(2.3, 3.1) + vec2(uT * 0.11, 7.0));
+          float pool = nN(vec2(vInk.x * 6.0 + uT * 0.07, vInk.y * 2.0 - uT * 0.03) + vUv * 3.0 + 11.0);
+          // (w86) washes, not one black, so the long body reads: darker along the back, pale under the belly
+          float ang = acos(clamp(vInk.y * 2.0 - 1.0, -1.0, 1.0)) / 3.14159;   // 0 along the back .. 1 under the belly
+          float onB = smoothstep(0.02, 0.06, vInk.x);   // the body, not the head
+          float d = 0.36 + 0.26 * (1.0 - tone) + (flow - 0.5) * 0.4 + (pool - 0.5) * 0.34 + (0.5 - ang) * 0.34 * onB;
+          d = max(d, 0.29);   // the belly stays the palest wash, not bare paper
+          // a few scale strokes on the flank (the far edge of a scale, most of them left out, the brush running dry)
+          vec2 sg = vec2(vInk.x * 62.0, ang * 5.0); sg.x += 0.5 * mod(floor(sg.y), 2.0);
+          vec2 si = floor(sg), sf = fract(sg) - 0.5;
+          float arc = (1.0 - smoothstep(0.05, 0.11, abs(length(sf + vec2(0.28, 0.0)) - 0.6))) * step(0.5, nH(si + 7.0))
+            * smoothstep(0.12, 0.28, ang) * (1.0 - smoothstep(0.6, 0.72, ang)) * smoothstep(0.3, 0.5, nN(vec2(vInk.x * 300.0, ang * 30.0)) + 0.2);
+          // the belly plates: short cross strokes, some missing
+          float bw = vInk.x * 400.0 + 1.2 * nN(vec2(vInk.x * 40.0, 3.0));
+          float band = smoothstep(0.84, 0.97, 0.5 + 0.5 * sin(bw)) * smoothstep(0.7, 0.8, ang) * step(0.3, nH(vec2(floor(bw / 6.2832), 5.0)));
+          // the ridge of the back: a toothed dark line
+          float saw = fract(vInk.x * 90.0);
+          float ridge = 1.0 - smoothstep(0.03 + 0.06 * saw, 0.05 + 0.08 * saw, ang);
+          d = mix(d, 1.0, max(max(arc, band), ridge) * onB);
+          // the contour: a brush line where the form turns away, swelling and thinning along the body
+          float line = 1.0 - smoothstep(0.1, 0.3 + 0.14 * (pool - 0.5), ndv + (flow - 0.5) * 0.24);
+          d = mix(d, 1.0, line);
+          d = clamp(d, 0.06, 1.0);
+          if (uMode > 0.5) { gl_FragColor = vec4(d, 0.0, vVz, 1.0); return; }   // (w84) for the painted pass: ink density, eye, distance
+          // (w83) it sits on a paper ground now: deep black to a mid grey wash, nothing paler
+          vec3 wash = vec3(0.5, 0.485, 0.46), mid = vec3(0.17, 0.165, 0.165), ink = vec3(0.018, 0.016, 0.02);
+          vec3 col = d < 0.5 ? mix(wash, mid, smoothstep(0.08, 0.5, d)) : mix(mid, ink, smoothstep(0.5, 0.82, d));
+          // fresh wet ink: one thin streak of sheen, only in the deepest pools
+          vec3 Hh = normalize(V + normalize(vec3(0.3, 1.0, 0.2)));
+          col += vec3(0.13, 0.135, 0.15) * pow(max(dot(N, Hh), 0.0), 60.0) * smoothstep(0.9, 1.0, d) * smoothstep(0.55, 0.75, pool) * (1.0 - line);
+          gl_FragColor = vec4(applyFog(col, length(cameraPosition - vW)), 1.0);
+        }`,
+    });
+    // the mane and crest: brush strokes. Dense at the root, bleeding out and breaking up toward the tips
+    const furM = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { ...uni, tFur: { value: furTex } },
+      vertexShader: INK_VERT(true),
+      fragmentShader: /* glsl */`
+        uniform sampler2D tFur; uniform float uT; uniform float uK; uniform float uMode;
+        varying float vVz;
+        ${FOG}
+        ${INK_GLSL}
+        varying vec3 vW; varying vec3 vN; varying vec2 vUv; varying vec2 vInk; varying vec2 vMask;
+        void main() {
+          if (uMode > 1.5) discard;
+          vec4 tx = texture2D(tFur, vUv);
+          float tip = vMask.y;
+          float n = nN(vec2(vUv.x * 9.0 + vInk.x * 130.0, vUv.y * 3.0 - uT * 0.35 + vInk.x * 40.0));
+          // (w86) along the body (not the mane, not the tail tuft) the strokes are cut short and left out in runs,
+          // so the fur no longer swallows the body's outline
+          float thin = smoothstep(0.07, 0.16, vInk.x) * (1.0 - smoothstep(0.88, 0.95, vInk.x));
+          float a = smoothstep(0.18, 0.6, tx.a) * (1.0 - mix(0.92, 1.0, thin) * smoothstep(mix(0.3, 0.1, thin), mix(1.0, 0.46, thin), tip + (n - 0.5) * 0.8));
+          a *= mix(1.0, smoothstep(0.4, 0.6, nN(vec2(vInk.x * 46.0, 2.0))), thin * 0.85);
+          a *= smoothstep(0.0, 0.25, uK * 1.2 - vInk.x * 0.8 - 0.1);
+          if (a < 0.02) discard;
+          vec3 col = mix(vec3(0.02, 0.018, 0.022), vec3(0.2, 0.195, 0.19), clamp(tip * 0.8 + (n - 0.5) * 0.6, 0.0, 1.0));
+          if (uMode > 0.5) { float dd = 1.0 - 0.6 * clamp(tip * 0.8 + (n - 0.5) * 0.6, 0.0, 1.0); gl_FragColor = vec4(dd * a, 0.0, vVz * a, a); return; }
+          gl_FragColor = vec4(applyFog(col, length(cameraPosition - vW)) * a, a);   // premultiplied
+        }`,
+    });
+    return [bodyM, furM];
+  }
+  // (w86) the dragon's whiskers: two long brush strokes from the snout that trail behind the head's movement.
+  // Ribbons turned to the camera, drawn with the model (as data for the painted pass).
+  const WH = { FX: 1.6, SX: 0.55, UY: -0.5, LEN: 7, WID: small ? 0.14 : 0.09 };   // in head widths (the distance between the eyes)
+  function inkWhiskersMake() {
+    const n = 18, g = new THREE.BufferGeometry(), pos = new Float32Array(2 * n * 6), tt = new Float32Array(2 * n * 2), idx = [];
+    for (let w = 0; w < 2; w++) for (let i = 0; i < n; i++) { const b = (w * n + i) * 2; tt[b] = tt[b + 1] = i / (n - 1);
+      if (i < n - 1) idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aT', new THREE.BufferAttribute(tt, 1)); g.setIndex(idx);
+    const m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uMode: INKM.uMode, uK: INKM.uK },
+      vertexShader: /* glsl */`attribute float aT; varying float vT; varying float vVz;
+        void main() { vT = aT; vec4 mv = viewMatrix * vec4(position, 1.0); vVz = -mv.z; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: /* glsl */`uniform float uMode; uniform float uK; varying float vT; varying float vVz;
+        void main() { if (uMode > 1.5 || uK < 0.3 + vT * 0.5) discard;
+          if (uMode > 0.5) { gl_FragColor = vec4(1.0 - 0.4 * vT, 0.0, vVz, 1.0); return; }
+          gl_FragColor = vec4(0.02, 0.018, 0.022, 1.0); }` });
+    const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 3;
+    const V = () => new THREE.Vector3();
+    return { mesh, n, pos, p: [0, 1].map(() => Array.from({ length: n }, V)), ok: false, f: V(), u: V(), s: V(), c: V(), a: V(), b: V() };
+  }
+  function inkWhiskersStep(dt, t) {
+    const M = INKM, W = M.wh, n = W.n, e = M.m1.makeRotationFromQuaternion(head.quaternion).elements, pos = W.pos;
+    const hw = M.eyeW[0].distanceTo(M.eyeW[1]), seg = hw * WH.LEN / (n - 1);
+    W.s.set(e[0], e[1], e[2]); W.u.set(e[4], e[5], e[6]); W.f.set(e[8], e[9], e[10]);
+    W.c.addVectors(M.eyeW[0], M.eyeW[1]).multiplyScalar(0.5);
+    for (let w = 0; w < 2; w++) {
+      const sg = w ? 1 : -1, P = W.p[w];
+      P[0].copy(W.c).addScaledVector(W.f, hw * WH.FX).addScaledVector(W.s, sg * hw * WH.SX).addScaledVector(W.u, hw * WH.UY);
+      for (let i = 1; i < n; i++) {
+        const u = i / (n - 1);
+        // the stroke's own line: out and forward from the lip, then swept back and up in one long curve, swaying a little
+        W.a.copy(W.f).multiplyScalar(0.75 - 2.1 * u).addScaledVector(W.s, sg * (0.85 - 0.5 * u)).addScaledVector(W.u, -0.25 + 0.9 * u + 0.22 * Math.sin(t * 1.3 + u * 5 + w * 2.1)).normalize();
+        W.b.copy(P[i - 1]).addScaledVector(W.a, seg);
+        if (!W.ok) P[i].copy(W.b);
+        else { P[i].lerp(W.b, 1 - Math.exp(-dt * (26 - 20 * u))); P[i].sub(P[i - 1]).setLength(seg).add(P[i - 1]); }   // it lags more toward the tip
+      }
+      for (let i = 0; i < n; i++) {
+        const u = i / (n - 1), o = (w * n + i) * 6, q = P[i];
+        W.a.subVectors(P[Math.min(n - 1, i + 1)], P[Math.max(0, i - 1)]); W.b.subVectors(camera.position, q);
+        W.a.cross(W.b).setLength(hw * WH.WID * (0.07 + Math.pow(1 - u, 0.8) * (0.85 + 0.25 * Math.sin(u * 9 + w))));
+        pos[o] = q.x + W.a.x; pos[o + 1] = q.y + W.a.y; pos[o + 2] = q.z + W.a.z; pos[o + 3] = q.x - W.a.x; pos[o + 4] = q.y - W.a.y; pos[o + 5] = q.z - W.a.z;
+      }
+    }
+    W.ok = true; W.mesh.geometry.attributes.position.needsUpdate = true;
+  }
+  // (w83) a ground of paper behind the model only: soft discs carried by the joints, pushed back behind the body and drawn
+  // after the room but before the model, so every coil sits on paper. The fibre and the ragged wash edge are fixed to the
+  // screen, so the sheet seems to be uncovered where the dragon goes; the rest of the room stays dark.
+  function inkPaperMake() {
+    const n = 40, g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+    INKM.padC = new Float32Array(n * 4);
+    g.setAttribute('aC', new THREE.InstancedBufferAttribute(INKM.padC, 4).setUsage(THREE.DynamicDrawUsage));
+    g.instanceCount = 0;
+    const m = new THREE.ShaderMaterial({
+      depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { uK: INKM.uK, uPx: U.uPx },
+      vertexShader: /* glsl */`
+        attribute vec4 aC; varying vec2 vP;
+        void main() { vP = position.xy;
+          vec4 mv = viewMatrix * vec4(aC.xyz, 1.0);
+          mv.z -= aC.w * 0.55; mv.xy += position.xy * aC.w;
+          gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: /* glsl */`
+        uniform float uK; uniform float uPx; varying vec2 vP;
+        ${INK_GLSL}
+        void main() {
+          float r = length(vP);
+          vec2 p = gl_FragCoord.xy / uPx;
+          float nz = 0.6 * nN(p * 4.0) + 0.3 * nN(p * 11.0 + 3.1) + 0.1 * nN(p * 27.0 + 9.0);
+          float a = smoothstep(0.0, 0.5, 1.0 - r * 1.35 + (nz - 0.5) * 0.7);   // always 0 at the quad's rim
+          a *= 0.93 * smoothstep(0.35, 0.95, uK);
+          if (a < 0.004) discard;
+          vec2 pr = vec2(p.x * 0.94 + p.y * 0.34, p.y * 0.94 - p.x * 0.34);   // turned off the pixel grid
+          float fib = nN(pr * vec2(90.0, 9.0)) * 0.6 + nN(pr * vec2(7.0, 70.0) + 7.0) * 0.4;
+          vec3 col = vec3(0.83, 0.79, 0.7) * (0.955 + 0.05 * fib) * (0.93 + 0.09 * nN(p * 3.0 + 20.0));
+          gl_FragColor = vec4(col, a);
+        }`,
+    });
+    const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 1; mesh.visible = false;
+    return mesh;
+  }
+  // (w84) the painted pass. The model is drawn alone into a half-size target as data (ink density, eye, distance, cover);
+  // a second small target keeps what the ink left behind (it sags, runs down in columns and fades: the wake and the drips);
+  // one screen quad then paints paper, bleed, wake and body from those, with wobbling edges, stepped washes and brush
+  // lines, and a second quad writes the body's depth. In the main view the model's own meshes draw nothing (uMode 2);
+  // the water's mirror still sees them as before (uMode 0) and never sees the paper.
+  function inkPostMake() {
+    const P = { sz: new THREE.Vector2(), i: 0, c: new THREE.Vector3(), first: true };
+    const mk = (depth) => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: depth });
+    P.ink = mk(true); P.tr = [mk(false), mk(false)];
+    const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    const VS = /* glsl */`varying vec2 vUv; varying vec2 vPr; void main() { vUv = position.xy * 0.5 + 0.5; vPr = vec2(projectionMatrix[2][2], projectionMatrix[3][2]); gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    // what the ink left: the newest cover, or the old one sagging down (faster in the run columns) and fading
+    P.trM = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, uniforms: { tInk: { value: P.ink.texture }, tPrev: { value: null }, uDt: { value: 0 }, uT: U.uTime, uFade: { value: 1 }, uAsp: { value: 1 }, uFlow: { value: new THREE.Vector2() } },
+      vertexShader: VS,
+      fragmentShader: /* glsl */`
+        uniform sampler2D tInk; uniform sampler2D tPrev; uniform float uDt; uniform float uT; uniform float uFade; uniform float uAsp; uniform vec2 uFlow;
+        varying vec2 vUv;
+        ${INK_GLSL}
+        void main() {
+          vec4 cur = textureLod(tInk, vUv, 1.0);
+          vec2 p = vec2(vUv.x * uAsp, vUv.y);
+          // (w87, owner) the wake does not sag down any more: it streams back against the dragon's travel on the screen
+          // (uFlow: that direction, its length 0..1 with the speed), in lanes along the travel
+          float fl = length(uFlow); vec2 fd = fl > 1e-4 ? uFlow / fl : vec2(1.0, 0.0), fp = vec2(-fd.y, fd.x);
+          float run = smoothstep(0.5, 0.85, nN(vec2(dot(p, fp) * 64.0 + 2.0 * nN(vec2(dot(p, fd) * 3.0, uT * 0.05)), 2.0)));
+          float n2 = nN(p * 7.0 + vec2(0.0, uT * 0.2));
+          vec2 off = (fd * (0.03 + 0.26 * run) * fl + fp * (n2 - 0.5) * 0.02) * uDt; off.x /= uAsp;
+          vec4 prev = texture2D(tPrev, vUv + off);
+          float keep = prev.r * mix(uFade * uFade * uFade, uFade, run) - 0.1 * uDt;
+          keep *= smoothstep(0.0, 0.03, vUv.y) * smoothstep(0.0, 0.02, vUv.x) * smoothstep(0.0, 0.02, 1.0 - vUv.x);
+          float am = max(cur.a, keep);
+          float dist = cur.a >= keep ? cur.b / max(cur.a, 0.001) : prev.g / max(prev.r, 0.001);
+          gl_FragColor = vec4(am, dist * am, 0.0, 1.0);
+        }`,
+    });
+    P.trS = new THREE.Scene(); P.trC = new THREE.Camera();
+    { const m = new THREE.Mesh(tri, P.trM); m.frustumCulled = false; P.trS.add(m); }
+    const DEPTH = /* glsl */`float toDepth(float d) { return clamp(((vPr.x * -d + vPr.y) / d) * 0.5 + 0.5, 0.0, 1.0); }`;
+    P.mat = new THREE.ShaderMaterial({
+      depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { tInk: { value: P.ink.texture }, tTrail: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uT: U.uTime, uPx: U.uPx, uPaperK: U.uPaperK, uPaperC: U.uPaperC, uPaperRT: U.uPaperRT, uOut: { value: 0 } },
+      vertexShader: VS,
+      fragmentShader: /* glsl */`
+        uniform sampler2D tInk; uniform sampler2D tTrail; uniform vec2 uRes; uniform float uT; uniform float uPx; uniform float uPaperRT; uniform float uOut;
+        varying vec2 vPr;
+        ${INK_GLSL}
+        ${PAPER_GLSL}
+        ${DEPTH}
+        void main() {
+          vec2 uv = gl_FragCoord.xy / uRes;
+          float pm = paperMask(uv);   // (w85) 1 where the room itself is paper: no sheet of the model's own there
+          vec4 tw = textureLod(tTrail, uv, 4.5);
+          if (tw.r < 0.003) discard;
+          float dist = tw.g / tw.r;
+          vec2 p = gl_FragCoord.xy / uPx; float px = uRes.y / 760.0;
+          float nz = 0.6 * nN(p * 4.0) + 0.3 * nN(p * 11.0 + 3.1) + 0.1 * nN(p * 27.0 + 9.0);
+          vec2 pr = vec2(p.x * 0.94 + p.y * 0.34, p.y * 0.94 - p.x * 0.34);   // turned off the pixel grid
+          float fib = nN(pr * vec2(90.0, 9.0)) * 0.6 + nN(pr * vec2(7.0, 70.0) + 7.0) * 0.4;
+          float grain = nN(p * 150.0);
+          // the paper: a wash that keeps to the form (its margin is about the same in the world near and far), ragged, with a tide line
+          float paper = 0.0, rim = 0.0;
+          if (pm < 1.0) {
+          float lodP = clamp(3.3 - log2(max(dist, 1.0) / 9.0), 1.5, 4.5);
+          vec2 uvp = uv + ((vec2(nN(p * 13.0 + 2.0), nN(p * 13.0 + 40.0)) - 0.5) * 34.0 + (vec2(nN(p * 37.0), nN(p * 37.0 + 11.0)) - 0.5) * 12.0) * px / uRes;   // pushed about, so the wash edge wanders
+          float blurT = 0.6 * textureLod(tTrail, uvp, lodP).r + 0.4 * textureLod(tTrail, uvp, lodP + 1.0).r;
+          float blurF = 0.6 * textureLod(tInk, uvp, lodP + 1.0).a + 0.4 * textureLod(tInk, uvp, lodP + 2.0).a;
+          float blurA = max(blurF, blurT * 0.5);   // the paper keeps to the form itself; what the ink left behind gets only a thin margin
+          float ne = 0.45 * nN(p * 9.0 + 4.0) + 0.3 * nN(p * 23.0) + 0.15 * nN(p * 60.0 + 9.0) + 0.1 * fib;   // the ragged edge of the wash
+          float pv = blurA * (0.25 + 1.5 * ne);
+          paper = smoothstep(0.085, 0.105, pv) * (1.0 - pm);
+          rim = paper * (1.0 - smoothstep(0.105, 0.16, pv));   // the tide line where the wash dried
+          }
+          vec3 pcol = vec3(0.83, 0.79, 0.7) * (0.955 + 0.05 * fib) * (0.93 + 0.09 * nN(p * 3.0 + 20.0)) * (1.0 - 0.22 * rim);
+          // the brush wobbles: a fine tooth and a slow swim, so no edge is a clean CG edge
+          vec2 wv = (vec2(nN(p * 45.0), nN(p * 45.0 + 31.0)) - 0.5) * 3.0
+                  + (vec2(nN(p * 9.0 + vec2(0.0, uT * 0.12)), nN(p * 9.0 + vec2(50.0, -uT * 0.1))) - 0.5) * 5.0;
+          wv *= px / uRes;
+          vec2 u2 = uv + wv, e = 1.6 * px / uRes;
+          vec4 c = textureLod(tInk, u2, 0.0);
+          vec4 cR = textureLod(tInk, u2 + vec2(e.x, 0.0), 0.0), cL = textureLod(tInk, u2 - vec2(e.x, 0.0), 0.0);
+          vec4 cU = textureLod(tInk, u2 + vec2(0.0, e.y), 0.0), cD = textureLod(tInk, u2 - vec2(0.0, e.y), 0.0);
+          float cov = c.a, d = c.r / max(cov, 0.001), eye = c.g / max(cov, 0.001);
+          // brush lines: where the cover or the ink density changes sharply, broken by the brush running dry
+          float gA = abs(cR.a - cL.a) + abs(cU.a - cD.a), gT = abs(cR.r - cL.r) + abs(cU.r - cD.r);
+          float line = smoothstep(0.25, 0.8, (gA * 1.5 + gT * 1.6) * (0.5 + 1.0 * nN(p * 18.0 + 5.0)));   // (w86) the outline a little firmer
+          // (w86) where the body crosses itself (or a limb crosses it): a line on the far form just behind the near one's
+          // edge, and the far form's wash held back a little beyond it, so the coils separate
+          float zc = c.b / max(cov, 0.001), zn = zc, zw = zc;
+          if (cR.a > 0.5) zn = min(zn, cR.b / cR.a); if (cL.a > 0.5) zn = min(zn, cL.b / cL.a);
+          if (cU.a > 0.5) zn = min(zn, cU.b / cU.a); if (cD.a > 0.5) zn = min(zn, cD.b / cD.a);
+          for (int k = 0; k < 4; k++) {
+            vec2 dz = (k == 0 ? vec2(1.0, 0.0) : k == 1 ? vec2(-1.0, 0.0) : k == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0)) * e * 3.0;
+            vec4 f = textureLod(tInk, u2 + dz, 0.0); if (f.a > 0.5) zw = min(zw, f.b / f.a);
+          }
+          float inb = step(0.5, cov);
+          float zl = inb * smoothstep(0.02, 0.055, (zc - zn) / zc);
+          float gap = inb * smoothstep(0.02, 0.055, (zc - zw) / zc) * (1.0 - zl);
+          line = max(line, zl * (0.55 + 0.6 * nN(p * 18.0 + 5.0)));
+          float covB = smoothstep(0.3, 0.62, cov + (grain - 0.5) * 0.35);
+          // stepped washes, their borders pushed about by the paper
+          float dq = d + (nN(p * 60.0) - 0.5) * 0.14 + (fib - 0.5) * 0.08;
+          // (w85) one more middle wash, and the black kept to the deepest pools, so the body's roundness reads from across the room
+          float s1 = smoothstep(0.20, 0.26, dq), s2 = smoothstep(0.36, 0.42, dq), s2b = smoothstep(0.52, 0.58, dq), s3 = smoothstep(0.72, 0.79, dq);
+          vec3 ink = mix(mix(mix(mix(vec3(0.55, 0.53, 0.5), vec3(0.36, 0.35, 0.335), s1), vec3(0.21, 0.205, 0.2), s2), vec3(0.1, 0.096, 0.098), s2b), vec3(0.02, 0.018, 0.022), s3);
+          ink *= 0.9 + 0.2 * grain * (1.0 - s2);   // the pale washes settle into the paper's tooth
+          ink = mix(ink, vec3(0.5, 0.485, 0.46), gap * 0.8);
+          ink = mix(ink, vec3(0.015, 0.013, 0.018), line * 0.9);
+          // (w86) the eye keeps a least size from across the room: the red spreads a brush-width round it
+          float eg = max(max(textureLod(tInk, u2 + e * 1.6, 0.0).g, textureLod(tInk, u2 - e * 1.6, 0.0).g), max(textureLod(tInk, u2 + e * vec2(1.6, -1.6), 0.0).g, textureLod(tInk, u2 - e * vec2(1.6, -1.6), 0.0).g));
+          if (eye > 0.5 || eg > 0.5) ink = vec3(1.0, 0.2, 0.06) * (1.05 + 0.15 * sin(uT * 3.1));
+          // ink leaving the form: a wet bleed just outside the edge, and the wake / runs it left behind
+          float soft = textureLod(tInk, uv, 2.5).a;
+          float bl = smoothstep(0.18, 0.5, soft + (fib - 0.5) * 0.45 + (nz - 0.5) * 0.2);
+          float tr = textureLod(tTrail, uv + wv * 2.0, 0.0).r;
+          float trq = tr + (nz - 0.5) * 0.25 + (fib - 0.5) * 0.15;
+          float t1 = smoothstep(0.12, 0.18, trq), t2 = smoothstep(0.3, 0.38, trq), t3 = smoothstep(0.55, 0.65, trq);
+          vec3 col = mix(pcol, pcol * vec3(0.62, 0.61, 0.6), bl * 0.6);
+          vec3 trc = mix(mix(vec3(0.5, 0.485, 0.465), vec3(0.3, 0.29, 0.28), t2), vec3(0.13, 0.125, 0.125), t3);   // (w86) paler than the body: its outline stays the darkest thing
+          col = mix(col, trc, t1 * (0.6 + 0.3 * t2));
+          col = mix(col, ink, covB);
+          float a = max(max(paper * 0.94, bl * 0.6), max(t1 * 0.8, covB));
+          if (a < 0.004) discard;
+          // (w85) for the room's paper pass (uOut 1): only how much ink lies here, no sheet of its own, so the drips are ink alone.
+          // In the room itself the painted model fades out where the paper has soaked in (the paper pass lays the ink on there);
+          // the room is drawn into a linear target while its paper is on.
+          if (uOut > 0.5) {
+            float ai = max(max(bl * 0.6, t1 * 0.8), covB);
+            gl_FragColor = vec4((1.0 - clamp(col / pcol, 0.0, 1.0)) * ai, 1.0);
+            gl_FragDepth = 0.0; return;
+          }
+          gl_FragColor = vec4(mix(col, pow(col, vec3(2.2)), uPaperRT), a * (1.0 - pm));
+          gl_FragDepth = toDepth(cov > 0.3 ? c.b / cov : dist + 0.6);
+        }`,
+    });
+    P.dep = new THREE.ShaderMaterial({
+      colorWrite: false, uniforms: { tInk: { value: P.ink.texture }, uRes: P.mat.uniforms.uRes },
+      vertexShader: VS,
+      fragmentShader: /* glsl */`
+        uniform sampler2D tInk; uniform vec2 uRes; varying vec2 vPr;
+        ${DEPTH}
+        void main() { vec4 c = textureLod(tInk, gl_FragCoord.xy / uRes, 0.0); if (c.a < 0.5) discard; gl_FragColor = vec4(0.0); gl_FragDepth = toDepth(c.b / c.a); }`,
+    });
+    P.q = [new THREE.Mesh(tri, P.mat), new THREE.Mesh(tri, P.dep)];
+    P.q.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = 1 + i; m.visible = false; m.layers.set(2); scene.add(m); });
+    camera.layers.enable(2);   // the mirror's own camera does not have it
+    return P;
+  }
+  // once a frame, just before the main draw
+  function inkPost(dt) {
+    const M = INKM, P = M.post; if (!P) return;
+    const show = !!(M.grp && M.grp.visible);
+    P.q[0].visible = P.q[1].visible = show;
+    if (!show) { P.first = true; return; }
+    renderer.getDrawingBufferSize(_v2p);
+    if (_v2p.x !== P.sz.x || _v2p.y !== P.sz.y) {
+      P.sz.copy(_v2p); P.first = true;
+      const dv = small ? 2.4 : 2;   // (w85) phones: a coarser brush pass (w86: 3 -> 2.4, the washes and the line broke into blocks)
+      P.ink.setSize(Math.ceil(_v2p.x / dv), Math.ceil(_v2p.y / dv));
+      for (const r of P.tr) r.setSize(Math.ceil(_v2p.x / dv / 2), Math.ceil(_v2p.y / dv / 2));
+      P.mat.uniforms.uRes.value.copy(_v2p); P.trM.uniforms.uAsp.value = _v2p.x / _v2p.y;
+    }
+    const prevT = renderer.getRenderTarget(), prevA = renderer.getClearAlpha(); renderer.getClearColor(_colp);
+    renderer.setClearColor(0x000000, 0);
+    renderer.setRenderTarget(P.ink); renderer.clear();
+    M.pass = true; try { renderer.render(M.grp, camera); } finally { M.pass = false; }
+    // the wake is kept on the screen, so it is let go quickly while the view itself turns
+    const a = P.tr[P.i], b = P.tr[P.i = 1 - P.i];
+    if (P.first) { renderer.setRenderTarget(a); renderer.clear(); P.first = false; }
+    {   // (w87) which way the dragon travels on the screen (its neck), smoothed
+      const b = M.bones && M.bones[3], fw = P.flow || (P.flow = { p: new THREE.Vector3(), v: new THREE.Vector2(), t: new THREE.Vector3(), ok: false });
+      if (b) {
+        fw.t.copy(b.position).project(camera);
+        let vx = (fw.t.x - fw.p.x) * 0.5 * camera.aspect / Math.max(dt, 1e-3), vy = (fw.t.y - fw.p.y) * 0.5 / Math.max(dt, 1e-3); const sp = Math.hypot(vx, vy);
+        if (!fw.ok || sp > 4 || fw.t.z > 1) { vx = 0; vy = 0; }
+        const kk = sp > 1e-4 ? Math.min(1, sp / 0.22) / sp : 0, a2 = 1 - Math.exp(-dt * 4);
+        fw.v.x += (vx * kk - fw.v.x) * a2; fw.v.y += (vy * kk - fw.v.y) * a2;
+        fw.p.copy(fw.t); fw.ok = true;
+        P.trM.uniforms.uFlow.value.copy(fw.v);
+      }
+    }
+    const u = P.trM.uniforms; u.tPrev.value = a.texture; u.uDt.value = dt; u.uFade.value = Math.exp(-dt / 2.0 - (P.cq ? P.cq.angleTo(camera.quaternion) * 30 + P.c.distanceTo(camera.position) * 1.5 : 0));
+    (P.cq || (P.cq = new THREE.Quaternion())).copy(camera.quaternion); P.c.copy(camera.position);
+    renderer.setRenderTarget(b); renderer.render(P.trS, P.trC);
+    P.mat.uniforms.tTrail.value = b.texture;
+    renderer.setRenderTarget(prevT); renderer.setClearColor(_colp, prevA);
+  }
+  const _v2p = new THREE.Vector2(), _colp = new THREE.Color();
+  // (w85) The whole room as an ink painting on paper. Once the ink model is up, the room is drawn into a target of its own and
+  // one full-screen pass repaints it: the dark ground becomes the sheet, what is bright becomes ink in stepped washes with
+  // brush lines at its edges, warm light stays as a vermilion / gold wash, and the model's ink (written as a negative by
+  // its painted pass) is laid on top. The paper soaks in from the dragon (PAPER_GLSL); at uPaperK = 0 none of this runs,
+  // so the opening is drawn exactly as before.
+  const RING_K = 0.22;   // (w87, owner 2026-12-12) the grey ring when a lantern lights: much fainter (1 = as before)
+  const PAPER = { k: 0, lay: 0, rt: null, ink: null, sc: null, cam: null, mat: null, sz: new THREE.Vector2(), cls: false };
+  function paperMake() {
+    const R = PAPER;
+    R.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+      generateMipmaps: true, depthBuffer: true, samples: small ? 0 : 4 });
+    R.ink = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false });   // the model's ink alone, from its painted pass
+    const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    R.mat = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false,
+      uniforms: { tScene: { value: R.rt.texture }, tInkP: { value: R.ink.texture }, uPaperRes: U.uPaperRes, uT: U.uTime, uPx: U.uPx, uPaperK: U.uPaperK, uPaperC: U.uPaperC,
+        uInvVP: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uFew: { value: small ? -0.05 : 0 },
+        uMoonP: { value: 0 }, uMoonDirP: sky.material.uniforms.uMoonDir, uMoonBigP: sky.material.uniforms.uMoonBig,
+        uMoonTexP: sky.material.uniforms.uMoonTex, uSplA: { value: -1 }, uMoonT: { value: -1 }, uBg: { value: 0 }, uRingK: { value: 0 }, uCov: { value: 0 }, uSplC: { value: new THREE.Vector2(0.5, 0.5) }, uSplB: { value: -1 }, uSplH: { value: new THREE.Vector2(0.5, 0.6) } },   // (w87b) the moon's face as a wash; the ink thrown on the glass
+      vertexShader: /* glsl */`void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: /* glsl */`
+        uniform sampler2D tScene; uniform sampler2D tInkP; uniform vec2 uPaperRes; uniform float uT; uniform float uPx; uniform mat4 uInvVP; uniform vec3 uCam; uniform float uFew;
+        uniform float uMoonP; uniform vec3 uMoonDirP; uniform float uMoonBigP; uniform sampler2D uMoonTexP; uniform float uSplA; uniform float uMoonT; uniform float uBg; uniform float uRingK; uniform float uCov; uniform vec2 uSplC; uniform float uSplB; uniform vec2 uSplH;
+        float sH(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
+        ${INK_GLSL}
+        ${PAPER_GLSL}
+        vec3 enc(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
+        float lum(vec3 e) { return clamp(dot(e, vec3(0.299, 0.587, 0.114)), 0.0, 1.0); }
+        // how much ink a brightness of the dark room stands for (its unlit ground gives none)
+        float dens(vec3 e) { return max(1.0 - pow(1.0 - lum(e), 2.5) - 0.16, 0.0) / 0.84; }
+        // (w87j14, owner "背景の谷間が不自然やから満月が山の谷間から見えてるみたいにしてちょっとだけ隠してもいい") the far ranges'
+        // ridge line: near the moon the ridges climb into two shoulders with a V between them, its floor a little above the
+        // disc's lower rim, so the moon rises out of the valley with its foot behind the slopes (was: a flat notch cut under it)
+        float ridgeTop(float az, float fk, float mEl, float mR, float mdz, float vOn) {
+          float top = (0.12 - 0.035 * fk) + (0.07 - 0.015 * fk) * nN(vec2(az * (2.2 + 1.3 * fk) + fk * 7.0, fk)) + 0.022 * nN(vec2(az * (9.0 + 4.0 * fk), fk + 3.0)) - 0.03;
+          // (w87j15, owner "満月がうまく隠れてないから山にめり込んでる") only the near dark range (k = 2) crosses the disc, in a shallow
+          // valley that hides a sliver of its foot; the far pale ranges open well below it (and are kept off the disc)
+          float nr = step(1.5, fk);
+          float vt = mEl - mR * mix(1.25, 0.78, nr) + mix(0.55, 0.36, nr) * mdz + 0.012 * (nN(vec2(az * (13.0 + 5.0 * fk), fk + 9.0)) - 0.5) + mix(0.12, 0.07, nr) * mR * (nN(vec2(az * 2.5 / max(mR, 0.02), fk + 21.0)) - 0.5);
+          float w = vOn * (1.0 - smoothstep(2.4 * mR, 4.6 * mR, mdz)) * (1.0 - smoothstep(0.16, 0.26, mR));
+          return mix(top, vt, w);
+        }
+        float warmth(vec3 e) { float mx = max(e.r, max(e.g, e.b)); return clamp((e.r - e.b) / max(mx, 0.02), 0.0, 1.0) * smoothstep(0.1, 0.3, mx); }
+        void main() {
+          vec2 uv = gl_FragCoord.xy / uPaperRes;
+          vec4 raw = textureLod(tScene, uv, 0.0);
+          vec3 dark = enc(raw.rgb);   // the room as it is without the paper
+          float m = paperMask(uv);
+          if (m <= 0.0) { gl_FragColor = vec4(dark, 1.0); return; }
+          float sc = uPaperRes.y / 760.0;
+          vec2 p = gl_FragCoord.xy / uPx, px = sc / uPaperRes;
+          // the sheet: warm off-white, long fibres off the pixel grid, slow clouds of tone
+          vec2 pr = vec2(p.x * 0.94 + p.y * 0.34, p.y * 0.94 - p.x * 0.34);
+          float fib = nN(pr * vec2(90.0, 9.0)) * 0.6 + nN(pr * vec2(7.0, 70.0) + 7.0) * 0.4;
+          float grain = nN(p * 150.0);
+          float cloud = 0.6 * nN(p * 1.3 + 11.0) + 0.4 * nN(p * 3.1 + 2.0);
+          vec3 pcol = vec3(0.93, 0.9, 0.825) * (0.965 + 0.045 * fib) * (0.95 + 0.07 * cloud);
+          // the brush wobbles a little, as in the model's pass
+          vec2 wv = ((vec2(nN(p * 45.0), nN(p * 45.0 + 31.0)) - 0.5) * 2.5
+                   + (vec2(nN(p * 9.0 + vec2(0.0, uT * 0.1)), nN(p * 9.0 + vec2(50.0, -uT * 0.08))) - 0.5) * 3.0) * px;
+          vec2 u2 = uv + wv, e2 = 1.5 * px;
+          vec3 e = enc(textureLod(tScene, u2, 0.0).rgb);
+          float D = dens(e);
+          float dR = dens(enc(textureLod(tScene, u2 + vec2(e2.x, 0.0), 0.0).rgb)), dL = dens(enc(textureLod(tScene, u2 - vec2(e2.x, 0.0), 0.0).rgb));
+          float dU = dens(enc(textureLod(tScene, u2 + vec2(0.0, e2.y), 0.0).rgb)), dD = dens(enc(textureLod(tScene, u2 - vec2(0.0, e2.y), 0.0).rgb));
+          float Ds = dens(enc(textureLod(tScene, uv, 3.0).rgb));
+          float line = smoothstep(0.1, 0.34, (abs(dR - dL) + abs(dU - dD)) * (0.6 + 0.9 * nN(p * 18.0 + 5.0))) * smoothstep(0.04, 0.14, Ds);   // no outlines round single sparks
+          // the same, seen wide and soft: haze, and where a large warm light is
+          vec3 eb = enc(textureLod(tScene, uv, 5.0).rgb);
+          float Db = dens(eb), wb = warmth(eb);
+          // stepped washes, their borders pushed about by the paper
+          float on = smoothstep(0.02, 0.2, D);
+          float Dq = D + ((grain - 0.5) * 0.07 + (fib - 0.5) * 0.05) * on;
+          float st = 0.16 * smoothstep(0.05, 0.1, Dq) + 0.2 * smoothstep(0.2, 0.27, Dq) + 0.28 * smoothstep(0.42, 0.5, Dq) + 0.33 * smoothstep(0.7, 0.8, Dq);
+          // small bright things (the sparks) would pepper the sheet: most are left out, a few stay as flecks
+          // (w86) round, uneven specks (a noise field cut high), not square cells; far fewer of them
+          vec2 cid = gl_FragCoord.xy / (9.0 * sc);
+          float cell = smoothstep(0.8, 0.86, nN(cid + 3.0) * 0.8 + nN(cid * 2.7 + 9.0) * 0.2 + uFew);
+          float spark = smoothstep(0.04, 0.2, D - Ds * 1.6);
+          float ink = max(mix(Dq, st, 0.55), line * 0.85) * mix(1.0, max(cell * 0.9, 0.06), spark);
+          vec3 T = mix(vec3(1.0), vec3(0.05, 0.047, 0.055), clamp(ink, 0.0, 1.0));
+          T *= 1.0 - 0.3 * smoothstep(0.02, 0.45, Db) * (0.5 + cloud);   // a pale wet wash around whatever is there
+          // warm light stays colour: vermilion, to gold where it is brightest. Small sparks are ink flecks, a few keep their colour
+          float v = lum(e);
+          float accent = warmth(e) * clamp(smoothstep(0.03, 0.16, wb) + cell * step(0.6, nN(cid * 0.5 + 17.0)), 0.0, 1.0) * mix(1.0, cell, spark);
+          // (w86) a restrained shu wash: thinned with water, and a faint warm light leaves the wash under it alone
+          // (it used to wipe the haze back to bare paper: the white hole under the dragon)
+          vec3 acc = mix(vec3(0.8, 0.27, 0.17), vec3(0.87, 0.5, 0.26), smoothstep(0.6, 0.97, v));
+          float wet = smoothstep(0.03, 0.45, v) * (0.85 + 0.3 * (grain - 0.5));
+          vec3 Ta = mix(vec3(1.0), acc / 0.9, wet * (0.62 + 0.3 * smoothstep(0.35, 0.7, fib + (cloud - 0.5) * 0.6))) * (1.0 - 0.8 * line);
+          T = mix(T, Ta, accent * smoothstep(0.1, 0.36, v));
+          T = mix(T, T * vec3(1.0, 0.9, 0.84), smoothstep(0.1, 0.5, wb) * 0.4);   // the glow of a lit lantern tints the sheet around it, barely
+          // the water: sparse dry-brush ripples lying on the surface, thinning with distance
+          vec4 wp = uInvVP * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+          vec3 rd = normalize(wp.xyz / wp.w - uCam);
+          // (w87, owner 2026-12-12) the full moon of the finale: the paper left white. Nothing is painted inside the disc
+          // (the ink dragon and the ink puffs still are, below: a black silhouette on it), and a soft wash lies round it
+          // outside (darkest at the rim, thinning outward), which is what makes the bare disc read as bright
+          // (w87b, owner 2026-12-12) no grey sinking round it (the wide wash is gone: the sheet stays paper), and it is a moon:
+          // the near side's seas as two pale washes (the LRO map, as in the dark room's sky), a few craters as small brushed
+          // rings, and a soft dry-brushed rim that is what sets the bare disc off from the sheet
+          float covT = 0.0, cveil = 0.0, mdisc = 0.0;
+          // (w87j5, owner "雲に隠れてて玉で雲をはらしてぱーって出てきてる感じ" / "まだ雲が分かりにくい") the cloud deck, drawn on the
+          // sheet itself: sumi-e cloud bodies (a pale fill, a hard ink outline, scrolled curls inside) across the upper sky from
+          // the charge on, the moon hidden behind them. At the clearing the deck is torn open from the moon outward and the
+          // pieces are blown off the sheet in about half a second
+          if (uCov > 0.001 && rd.y > -0.05) {
+            float caz = atan(rd.x, -rd.z), cel = asin(clamp(rd.y, -1.0, 1.0));
+            vec2 cq = vec2(caz * 1.5, cel * 3.6) + vec2(uT * 0.012, 0.0);
+            float hb = 1.0;
+            if (uMoonT >= 0.0) {
+              float dm = acos(clamp(dot(rd, uMoonDirP), -1.0, 1.0)) / (0.052 * uMoonBigP);
+              vec3 cT = normalize(cross(uMoonDirP, vec3(0.0, 1.0, 0.0))), cB = cross(cT, uMoonDirP);
+              vec2 cdir = normalize(vec2(dot(rd, cT), dot(rd, cB)) + 1e-5);
+              // (w87j14, owner "まだ雲を晴らしてる感じがないからきゅうに満月出てるみたいになってる") the deck parts over ~1.5 s:
+              // a ragged hole opens from the moon's middle and the pieces drift outward and thin (was: gone in 0.4 s)
+              float push = 1.0 - exp(-uMoonT * 1.4);
+              cq -= cdir * push * 2.4;
+              float ca2 = atan(cdir.y, cdir.x), crag = nN(vec2(ca2 * 3.0, 1.0)) * 0.6 + nN(vec2(ca2 * 9.0, 4.0)) * 0.4;
+              float hr = (0.15 + 3.4 * push) * (0.7 + 0.6 * crag);
+              hb = smoothstep(hr, hr + 0.35, dm) * (1.0 - smoothstep(1.5, 2.6, uMoonT));
+            }
+            float cn = nN(cq) * 0.7 + nN(cq * 2.4 + 7.0) * 0.24 + nN(cq * 6.0 + 3.0) * 0.06;
+            float cbody = smoothstep(0.47, 0.475, cn);
+            float cedge = cbody * (1.0 - smoothstep(0.482, 0.5, cn));
+            float ccurl = smoothstep(0.6, 0.605, cn) * (1.0 - smoothstep(0.612, 0.625, cn));
+            float cmask = smoothstep(0.0, 0.1, cel);
+            float cov = uCov * hb * cmask * (0.24 * cbody * (1.0 - smoothstep(0.5, 0.64, cn)) + 0.75 * cedge + 0.4 * ccurl) * (0.85 + 0.3 * (fib - 0.5));
+            covT = clamp(cov, 0.0, 0.92);
+            cveil = uCov * hb * cmask * cbody;   // (w87j14) where a cloud body lies, the moon behind it is not seen
+          }
+          if (uMoonP > 0.001 && dot(rd, uMoonDirP) > 0.0) {
+            vec3 mT = normalize(cross(uMoonDirP, vec3(0.0, 1.0, 0.0))), mB = cross(mT, uMoonDirP);
+            vec2 mq = vec2(dot(rd, mT), dot(rd, mB)) / sin(0.052 * uMoonBigP);
+            float mwob = (nN(p * 5.0 + 3.0) - 0.5) * 0.03, mrr = length(mq) + mwob;
+            // (w87c, owner 2026-12-12: "the moon pops in") it is brushed in: uMoonP runs 0..1 over ~2.3 s after the burst and the
+            // disc comes out of the sheet in broad level strokes, left to right, the thin rim last (no cut, no ring before it)
+            float rvn = 0.5 * nN(vec2(mq.x * 1.3 + 2.0, mq.y * 7.0)) + 0.25 * nN(mq * 3.1 + 5.0) + 0.25 * clamp(mq.x * 0.5 + 0.5, 0.0, 1.0);
+            float rv = smoothstep(rvn - 0.12, rvn + 0.3, uMoonP * 1.42 - 0.12);
+            float disc = rv * smoothstep(1.0, 0.975, mrr);
+            disc *= 1.0 - max(uBg, uRingK) * clamp(accent * smoothstep(0.1, 0.36, v) * 3.0, 0.0, 1.0);   // (w87j14, owner "叫ぶエフェクトが満月の奥に隠れてる") a lantern, and the roar's rings while they are out, in front of the disc stay (not the burst's fire glow)
+            float mhide = 0.0;
+            if (uBg > 0.001) {
+              float haz = atan(rd.x, -rd.z), hel = asin(clamp(rd.y, -1.0, 1.0)), hR = 0.052 * uMoonBigP, hEl = asin(clamp(uMoonDirP.y, -1.0, 1.0));
+              float hdz = haz - atan(uMoonDirP.x, -uMoonDirP.z); hdz = abs(hdz - 6.2831853 * floor(hdz / 6.2831853 + 0.5)) * cos(hEl);
+              float ht = ridgeTop(haz, 2.0, hEl, hR, hdz, step(0.001, uMoonP));   // (w87j15) the near range only
+              mhide = smoothstep(ht + 0.002, ht - 0.003, hel) * smoothstep(-0.015, 0.03, hel) * uBg;
+            }
+            disc *= (1.0 - cveil) * (1.0 - mhide);   // (w87j14) behind the clouds until they part, and its foot behind the ridges   // (w87j5, owner "満月で行灯が隠れてる") a lit lantern in front of the disc stays
+            mdisc = rv * smoothstep(1.08, 1.0, mrr) * (1.0 - cveil);   // (w87j15) where the far ranges stay off the moon
+            T = mix(T, vec3(1.0), disc * 0.97);
+            pcol = mix(pcol, vec3(0.975, 0.962, 0.915) * (0.985 + 0.02 * fib), disc);
+            if (disc > 0.0) {
+              float mz = sqrt(max(0.0, 1.0 - dot(mq, mq)));
+              vec2 muv = vec2(0.5 + atan(mq.x, max(mz, 1e-4)) / 6.2831853, 0.5 + asin(clamp(mq.y, -1.0, 1.0)) / 3.1415927);
+              float mg = dot(texture2D(uMoonTexP, muv, 1.5).rgb, vec3(0.3, 0.55, 0.15)) + (grain - 0.5) * 0.05 + (cloud - 0.5) * 0.06;
+              float sea = 0.6 * smoothstep(0.5, 0.42, mg) + 0.4 * smoothstep(0.36, 0.3, mg);   // two steps of wash, edges pushed by the paper
+              float cr = 0.0;
+              for (int ci = 0; ci < 5; ci++) {
+                vec3 cc = ci == 0 ? vec3(-0.14, -0.68, 0.06) : ci == 1 ? vec3(-0.34, 0.17, 0.052) : ci == 2 ? vec3(-0.61, 0.14, 0.034) : ci == 3 ? vec3(-0.1, 0.78, 0.045) : vec3(0.8, -0.16, 0.05);
+                vec2 cd = mq - cc.xy; float cl = length(cd) / cc.z;
+                // a ring, heavier on its lower left (as a brush leaves it), and a faint floor
+                cr = max(cr, smoothstep(0.3, 0.0, abs(cl - 1.0)) * (0.35 + 0.65 * smoothstep(-0.6, 0.9, dot(normalize(cd + 1e-5), vec2(-0.7, -0.7)))) * (0.6 + 0.6 * fib));
+                cr = max(cr, 0.3 * smoothstep(1.0, 0.5, cl));
+              }
+              float limb = 0.5 + 0.5 * smoothstep(1.0, 0.7, mrr);   // the washes thin toward the limb
+              T *= 1.0 - disc * (0.3 * sea * limb * (0.8 + 0.4 * fib) + 0.3 * cr);
+            }
+            // the rim: one round stroke of thin ink, its weight and width wandering, breaking where the brush runs dry
+            vec2 md = mq / max(length(mq), 1e-4);
+            float rw = 0.022 + 0.03 * nN(md * 1.6 + 4.0), rk = smoothstep(0.25, 0.6, nN(md * 2.3 + 11.0)) * (0.45 + 0.55 * smoothstep(0.3, 0.6, fib + (nN(md * 7.0) - 0.5) * 0.5));
+            float rim = exp(-pow((mrr - 1.0 - rw * 0.4) / rw, 2.0)) * (0.16 + 0.3 * rk);
+            T *= 1.0 - rv * smoothstep(0.55, 1.0, uMoonP) * rim * (1.0 - cveil) * (1.0 - mhide);   // (w87c) the faint grey band outside the rim is gone (owner: no grey ring)
+          }
+          T *= 1.0 - covT;   // (w87j14) the cloud deck, worked out ahead of the moon
+          // (w87j3, owner "背景もちょっとさみしい") the room's sky: three layers of far mountains in ink wash along the
+          // horizon (each a dark ridge line fading down into mist, the far ones paler and taller), and thin clouds trailing
+          // across the upper sky, drifting
+          if (uBg > 0.001 && rd.y > -0.02) {
+            float az = atan(rd.x, -rd.z), el = asin(clamp(rd.y, -1.0, 1.0)), bg = 0.0;
+            // (w87j10, owner "そこは背景にかぶってるやん") the ridges open into a valley under the moon, so the disc sits in
+            // clear sky between the peaks instead of the ranges running through it
+            float mR = 0.052 * uMoonBigP, mEl = asin(clamp(uMoonDirP.y, -1.0, 1.0));
+            float mdz = az - atan(uMoonDirP.x, -uMoonDirP.z); mdz = abs(mdz - 6.2831853 * floor(mdz / 6.2831853 + 0.5)) * cos(mEl);
+            for (int k = 0; k < 3; k++) {
+              float fk = float(k);
+              float top = ridgeTop(az, fk, mEl, mR, mdz, step(0.001, uMoonP));
+              float inM = smoothstep(top + 0.002, top - 0.003, el), dn = top - el;
+              float body = inM * (0.35 + 0.65 * exp(-dn * (26.0 - 6.0 * fk))) * smoothstep(-0.015, 0.03, el);
+              float tex = 0.75 + 0.25 * nN(vec2(az * 30.0, el * 90.0) + fk * 5.0) + 0.15 * (fib - 0.5);
+              body *= 1.0 - mdisc * (1.0 - step(1.5, fk));   // (w87j15) the far pale ranges are behind the moon, not washed over it
+              // (w87j15) the near ridge's crest, where it passes in front of the moon, is one firmer stroke
+              body = max(body, step(1.5, fk) * mdisc * exp(-pow(dn / 0.0035, 2.0)) * 2.0);
+              bg = max(bg, body * (0.13 + 0.1 * fk) * tex);
+            }
+            float cb = smoothstep(0.14, 0.24, el) * (1.0 - smoothstep(0.55, 0.75, el));
+            float cl = smoothstep(0.6, 0.82, 0.65 * nN(vec2(az * 2.0 + uT * 0.008, el * 16.0)) + 0.35 * nN(vec2(az * 7.0 - uT * 0.012, el * 45.0) + 4.0));
+            cl *= 1.0 - step(0.001, uMoonP) * (1.0 - smoothstep(1.1, 1.5, acos(clamp(dot(rd, uMoonDirP), -1.0, 1.0)) / max(mR, 1e-3)));
+            bg = max(bg, cb * cl * 0.16 * (0.7 + 0.3 * fib));
+            T *= 1.0 - uBg * bg;
+          }
+          if (rd.y < -0.004 && uCam.y > 0.0) {
+            float t = -uCam.y / rd.y; vec2 w = uCam.xz + rd.xz * t;
+            float far = exp(-t * 0.03) * smoothstep(0.004, 0.06, -rd.y);
+            float rp = 0.65 * nN(vec2(w.x * 0.2 + uT * 0.03, w.y * 1.7)) + 0.35 * nN(vec2(w.x * 0.55 - uT * 0.05, w.y * 4.3) + 9.0);
+            float str = smoothstep(0.6, 0.68, rp) * smoothstep(0.25, 0.6, nN(vec2(w.x * 2.6, w.y * 8.0)) + 0.25 * fib);
+            T *= 1.0 - (0.2 * str + 0.035) * far;
+          }
+          // the ink puffs (negatives in the target) and the model's ink
+          vec3 col = pcol * T * (1.0 - clamp(-raw.rgb, 0.0, 1.0)) * (1.0 - texture2D(tInkP, uv).rgb);
+          col *= 0.975 + 0.05 * grain;
+          // (w87j, owner 2026-12-13 "そもそも付着がダサいんかも" -> "滲んで吸い込まれる", "だいなみっくに…わんぽいんととかいらへん")
+          // no splash stuck on the glass: the ink hits and bleeds out across the whole sheet in a fast swell, its front
+          // running out along the paper's fibres with a darker tide line, mottled inside; then the paper drinks it, patch
+          // by patch along the fibres, the middle first, until nothing is left
+          // (uSplA: seconds since the hit; units: the short side of the view)
+          if (uSplA >= 0.0 && uSplA < 7.0) {   // (w87j13) lasts longer: it fades slowly instead of vanishing
+            vec2 sp = (uv - uSplC) * vec2(uPaperRes.x / uPaperRes.y, 1.0) / min(1.0, uPaperRes.x / uPaperRes.y);
+            float tA = uSplA, sr = length(sp); vec2 sd = sp / max(sr, 1e-4);
+            float grow = 1.0 - exp(-tA * 5.0), Rb = 0.05 + 1.05 * grow;
+            // the front: big lobes, and fingers of ink running out along the fibres (two crossing directions)
+            float lob = 0.55 * nN(sd * 1.7 + 5.0) + 0.3 * nN(sd * 4.3 + 1.0) + 0.15 * nN(sd * 11.0 + 7.0);
+            vec2 wq = sp + 0.06 * vec2(nN(sp * 3.0 + 1.0), nN(sp * 3.0 + 6.0));
+            vec2 f1 = mat2(0.88, 0.47, -0.47, 0.88) * wq, f2 = mat2(0.42, -0.91, 0.91, 0.42) * wq;
+            float fib = nN(vec2(f1.x * 9.0, f1.y * 55.0) + 3.0) * 0.5 + nN(vec2(f2.x * 9.0, f2.y * 55.0) + 8.0) * 0.3 + nN(wq * 14.0) * 0.2;
+            float dE = sr - Rb * (0.62 + 0.6 * lob) - 0.09 * grow * (fib - 0.5);
+            // (w87j13, owner "付着する墨が黒すぎて邪魔…水墨画っぽく…じわじわなくなっていく") a soft wet edge, not a cut one
+            float inside = 1.0 - smoothstep(-0.05 - 0.03 * fib, 0.02 + 0.05 * fib, dE);
+            float halo = (1.0 - smoothstep(0.0, 0.04 + 0.08 * fib, dE)) * smoothstep(0.5, 0.78, fib) * step(0.0, dE);
+            // inside: mottled, a darker tide line where the front pools
+            float mott = nN(sp * 5.0 + 2.0) * 0.55 + nN(sp * 21.0 + 4.0) * 0.3 + nN(sp * 85.0) * 0.15;
+            float tide = smoothstep(-0.035 - 0.02 * fib, -0.004, dE) * inside;
+            // a wash: thin grey with 濃淡 (darker pools, pale washes), only the tide line a little deeper
+            float tone = max(inside * (0.12 + 0.38 * mott * mott), max(tide * 0.42, halo * 0.22));
+            // the paper drinks it: patches along the fibres, the middle first
+            // then it soaks away little by little: the whole wash pales steadily while soft patches clear first
+            float ab = smoothstep(0.8, 6.8, tA);
+            float pat = nN(wq * 3.0 + 9.0) * 0.55 + fib * 0.15 + 0.3 * clamp(sr / max(Rb, 1e-3), 0.0, 1.0);
+            tone *= smoothstep(ab * 1.3 - 0.45, ab * 1.3, pat) * (1.0 - ab) * (1.0 - ab);
+            col = mix(col, vec3(0.13, 0.125, 0.12), m * clamp(tone, 0.0, 1.0) * smoothstep(0.0, 0.012, tA));
+          }
+          // (w87b, owner: "a real gout with weight", not flecks) the stream itself, from the muzzle to where it strikes the glass:
+          // one thick tapering body of ink, widening toward the viewer, its edge torn and running, dry streaks in it
+          // (uSplB: seconds since the release; the front takes 0.15 s to arrive)
+          if (uSplB >= 0.0 && uSplB < 1.8) {
+            vec2 av = vec2(uPaperRes.x / uPaperRes.y, 1.0), hp = uSplH * av, ba = uSplC * av - hp, pa = uv * av - hp;
+            float gs = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, clamp(uSplB / 0.15, 0.0, 1.0)), gd = length(pa - ba * gs);
+            float gf = uSplB * 7.0, gq = dot(pa, vec2(-ba.y, ba.x)) / max(length(ba), 1e-4);
+            float gr = mix(0.02, 0.09, pow(gs, 1.25)) * (0.75 + 0.5 * nN(vec2(gs * 5.0 - gf, 3.0))) * (1.0 - 0.5 * smoothstep(0.3, 0.6, uSplB));   // (w87i3) thinner at the glass
+            float ge = (nN(vec2(gs * 9.0 - gf * 1.6, gq * 14.0 + 5.0)) - 0.5) * 0.05 * (0.4 + gs);
+            float gb = smoothstep(gr, gr * 0.72, gd + ge) * (0.95 - 0.35 * gs * smoothstep(0.62, 0.8, nN(vec2(gs * 4.0 - gf * 2.2, gq * 40.0))));
+            col *= 1.0 - m * gb * smoothstep(0.0, 0.03, uSplB) * (1.0 - smoothstep(0.3, 0.65, uSplB)) * vec3(0.95, 0.953, 0.94);   // (w87i3) gone soon after it lands: it lingered as a soft black disc
+          }
+          gl_FragColor = vec4(mix(dark, col, m), 1.0);
+        }`,
+    });
+    const q = new THREE.Mesh(tri, R.mat); q.frustumCulled = false;
+    R.sc = new THREE.Scene(); R.sc.add(q); R.cam = new THREE.Camera();
+  }
+  const _v3p = new THREE.Vector3();
+  // the main draw of a frame
+  function paperRender(dt) {
+    const R = PAPER, M = INKM;
+    // never during an opening (either kind): the opening keeps its dark look
+    // (w87, owner 2026-12-12) the room is paper from its first frame: no dark room in between, no soaking in. (w86: only
+    // once the model was up and no opening was playing, then ramped over 2.8 s.) Without float targets it stays the dark room.
+    if (R.ok === undefined) R.ok = renderer.capabilities.isWebGL2 !== false && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
+    // (the one frame let through under the opening's sheet to warm the room is drawn as paper too, so the paper pass and the
+    // ink dragon are compiled there and not on the first frame of the hand-off)
+    const tgt = R.ok && (gate.classList.contains('out') || window.__shoHoldRoom === 'warm') ? 1 : 0;
+    if (tgt && R.k <= 0) {   // it starts at the dragon's head
+      head.getWorldPosition(_v3p).project(camera);
+      U.uPaperC.value.set(Math.min(1, Math.max(0, _v3p.x * 0.5 + 0.5)), Math.min(1, Math.max(0, _v3p.y * 0.5 + 0.5)), camera.aspect);
+    }
+    R.k = tgt;
+    U.uPaperK.value = R.k;
+    const cls = R.k > 0.5 && gate.classList.contains('out');
+    if (cls !== R.cls) { R.cls = cls; root.classList.toggle('paper-room', cls); }
+    // on paper the water keeps no mirror image of the dragon (a black body mirrored in pale water reads as a white hole in the wash):
+    // layer 2 is the one the mirror's own camera does not see
+    const lay = R.k > 0 ? 2 : 0;
+    if (M.grp && lay !== R.lay) { R.lay = lay; M.grp.traverse((o) => o.layers.set(lay));
+      for (const o of [trailPts, AUR.pts]) if (o) o.layers.set(lay); }   // (w86) nor of the ink puffs (negatives would punch black into the mirror)
+    if (R.k <= 0) { U.uPaperRT.value = 0; renderer.render(scene, camera); return; }
+    if (!R.rt) paperMake();
+    renderer.getDrawingBufferSize(_v2p);
+    if (_v2p.x !== R.sz.x || _v2p.y !== R.sz.y) { R.sz.copy(_v2p); R.rt.setSize(_v2p.x, _v2p.y); R.ink.setSize(_v2p.x, _v2p.y); }
+    U.uPaperRes.value.copy(_v2p); U.uPaperC.value.z = camera.aspect;
+    U.uPaperRT.value = 1;
+    const P = M.post, show = !!(P && M.grp && M.grp.visible), prevA = renderer.getClearAlpha(); renderer.getClearColor(_colp);
+    try {
+      renderer.setClearColor(0x000000, 0);
+      renderer.setRenderTarget(R.ink); renderer.clear();
+      if (show) { P.mat.uniforms.uOut.value = 1; P.q[0].visible = true; try { renderer.render(P.q[0], camera); } finally { P.mat.uniforms.uOut.value = 0; } P.q[0].visible = R.k < 1; }
+      {   // (w86) the ink specks and the ink puffs, straight onto the sheet
+        const ac = renderer.autoClear; renderer.autoClear = false; SPECK.value = 1;
+        try { for (const o of [R.fx, AUR.pts]) if (o && o.visible) renderer.render(o, camera); } finally { SPECK.value = 0; renderer.autoClear = ac; }
+      }
+      renderer.setClearColor(_colp, prevA);
+      renderer.setRenderTarget(R.rt);
+      renderer.render(scene, camera);
+    } finally { renderer.setClearColor(_colp, prevA); renderer.setRenderTarget(null); }
+    R.mat.uniforms.uInvVP.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+    R.mat.uniforms.uCam.value.setFromMatrixPosition(camera.matrixWorld);
+    R.mat.uniforms.uMoonP.value = R.moon || 0;
+    R.mat.uniforms.uMoonT.value = FIN.mpT >= 0 && !reduce && orb.grabT >= 0 ? U.uTime.value - FIN.mpT : -1;
+    R.mat.uniforms.uRingK.value = FIN.rings && FIN.rings.some((rg) => rg.grp.visible) ? 1 : 0;
+    R.mat.uniforms.uBg.value = orb.grabT < 0 ? 1 : Math.max(FIN.bgK || 0, 1 - smooth(FIN_CH - 1.5, FIN_CH + 0.5, U.uTime.value - orb.grabT));   // (w87j6, owner "集めるってなったときにきゅうに背景の山とか消えてる") fade with the clouds coming in (was: off at the grab)
+    R.mat.uniforms.uCov.value = orb.grabT >= 0 && !reduce && PAPER.k >= 1 ? (FIN.mpT >= 0 ? 1 : sky.material.uniforms.uCloud.value) : 0;
+    R.mat.uniforms.uSplA.value = FIN.splT > 0 && !reduce ? U.uTime.value - FIN.splT : -1; if (FIN.splC) R.mat.uniforms.uSplC.value.copy(FIN.splC);
+    R.mat.uniforms.uSplB.value = FIN.relT > 0 && !reduce ? U.uTime.value - FIN.relT : -1;
+    if (R.mat.uniforms.uSplB.value >= 0) { head.getWorldPosition(_v3p).project(camera); R.mat.uniforms.uSplH.value.set(_v3p.x * 0.5 + 0.5, _v3p.y * 0.5 + 0.5 - 0.025); }
+    renderer.render(R.sc, R.cam);
+  }
+  async function inkModelLoad() {
+    try {
+      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+      const g = await new GLTFLoader().loadAsync('models/ryu_ink.glb');
+      const arm = g.scene.getObjectByName('ryu_spine'), ex = arm && arm.userData, sk = [];
+      g.scene.traverse((o) => { if (o.isSkinnedMesh) sk.push(o); });
+      const bm = sk.find((o) => !/fur/.test(o.material.name)), fm = sk.find((o) => /fur/.test(o.material.name));
+      if (!ex || !bm || !fm || !ex.ink_rad) throw new Error('unexpected file');
+      const skel = bm.skeleton, order = skel.bones.map((b, i) => i).sort((a, b) => (skel.bones[a].name < skel.bones[b].name ? -1 : 1));
+      INKM.bones = order.map((i) => skel.bones[i]); INKM.inv = order.map((i) => skel.boneInverses[i]);
+      INKM.len = ex.ink_len; INKM.rad = ex.ink_rad;
+      { // which local axis of a joint runs along the spine (the exporter may turn the bone axes): +Y forward / +Z up, or +Y up / -Z forward
+        const b5 = INKM.bones[5], e = new THREE.Matrix4().makeRotationFromQuaternion(b5.quaternion).elements, tg = INKM.bones[4].position.clone().sub(INKM.bones[6].position).normalize();
+        INKM.yFwd = Math.abs(e[4] * tg.x + e[5] * tg.y + e[6] * tg.z) > 0.7; }
+      const e = ex.ink_eyes; INKM.eyeR = [new THREE.Vector3(e[0], e[1], e[2]), new THREE.Vector3(e[3], e[4], e[5])]; INKM.eyeRad = ex.ink_eye_r;
+      for (const h of [ex.ink_hand, ex.ink_hand2]) if (h) { INKM.handR.push(new THREE.Vector3(h[0], h[1], h[2])); INKM.handS.push(h[3]); }
+      const tone = bm.material.map, furT = fm.material.map;
+      tone.colorSpace = THREE.NoColorSpace; furT.colorSpace = THREE.NoColorSpace;
+      const old = [bm.material, fm.material], [m0, m1] = inkModelMats(tone, furT);
+      bm.material = m0; fm.material = m1; old.forEach((m) => m.dispose());
+      for (const o of sk) o.frustumCulled = false;
+      fm.renderOrder = 3; bm.renderOrder = 2;
+      INKM.wh = inkWhiskersMake(); g.scene.add(INKM.wh.mesh);
+      if (renderer.capabilities.isWebGL2 !== false && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'))) {
+        INKM.post = inkPostMake();
+        for (const o of [bm, fm, INKM.wh.mesh]) o.onBeforeRender = (r, sc, cam) => { INKM.uMode.value = INKM.pass ? 1 : cam === camera ? 2 : 0; o.material.uniformsNeedUpdate = true; };
+      } else { INKM.paper = inkPaperMake(); INKM.paper.layers.set(2); camera.layers.enable(2); scene.add(INKM.paper); }
+      for (let i = 0; i < 2; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xff2410, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false })); s.visible = false; scene.add(s); INKM.glows.push(s); }
+      g.scene.visible = false; scene.add(g.scene);
+      INKM.grp = g.scene;
+    } catch (err) { console.warn('ink dragon model not loaded; the drawn dragon stays', err); }
+  }
+  // world position of a rest-pose point carried by joint k (joints are flat: local = world)
+  const _mR = new THREE.Vector3(), _mU = new THREE.Vector3(), _rq = new THREE.Vector3(), _cf = new THREE.Vector3(), _cfU = new THREE.Vector3();
+  function inkModelAt(k, rest, out) { const b = INKM.bones[k]; return out.copy(rest).applyMatrix4(INKM.m0.compose(b.position, b.quaternion, b.scale).multiply(INKM.inv[k])); }
+  function inkModelStep(dt, t) {
+    const M = INKM; if (!M.grp) return;
+    // (w87) on paper the ink dragon is there from the first frame (the opening's dragon on the ink way too: the same ink
+    // goes from the sheet into the room). Only the old stand-alone opening keeps the drawn dragon until its end.
+    if ((PAPER.k >= 1 || window.__shoHoldRoom === 'warm') && !(intro.state === 'playing' && intro.kind === 'full' && !intro.ink)) M.k = 1;
+    else { M.k = Math.min(shapeK, M.k + dt * 0.9); if (shapeK < 0.01) M.k = 0; }
+    M.uK.value = M.k;
+    const show = M.k > 0.01; M.on = M.k > 0.55;
+    M.grp.visible = show; dragon.visible = !M.on;
+    for (const s of M.glows) s.visible = show;
+    if (M.paper) M.paper.visible = show && M.k > 0.3;
+    if (!show) { if (M.wh) M.wh.ok = false; return; }
+    const nb = M.bones.length - 1;
+    let L = 0; for (let i = 1; i < N; i++) L += Pd[i].distanceTo(Pd[i - 1]);
+    const sc = M.sc = L / M.len; M.one.setScalar(sc);
+    // joint 0 is the head (the same pose as the drawn head); the rest sit along the spine at even steps
+    { const b = M.bones[0]; M.m1.makeRotationFromQuaternion(head.quaternion); const e = M.m1.elements;
+      _v.set(-e[0], -e[1], -e[2]); _w.set(e[8], e[9], e[10]); _q.set(e[4], e[5], e[6]);
+      if (M.yFwd) M.m1.makeBasis(_v, _w, _q); else M.m1.makeBasis(_v, _q, _w.negate());
+      b.quaternion.setFromRotationMatrix(M.m1); b.position.copy(head.position); b.scale.copy(M.one); }
+    // (w87j6, owner "叫ぶ時の手とかのいちおかしくね") through the rear and the roar the shoulders turn their belly to the lens
+    const gR = orb.grabT >= 0 && FIN.popped && !reduce ? t - orb.grabT : -1;
+    const roarK = gR < 0 ? 0 : smooth(FIN_BURST + 1.2, FIN_BURST + 2.3, gR) * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 5.6, gR));
+    if (roarK > 0) camera.getWorldDirection(_cf);
+    for (let k = 1; k <= nb; k++) {
+      const f = k / nb * (N - 1), i = Math.min(N - 2, Math.floor(f)), a = f - i, b = M.bones[k];
+      b.position.lerpVectors(Pd[i], Pd[i + 1], a);
+      _w.lerpVectors(body.T[i], body.T[i + 1], a).negate().normalize();           // forward (toward the head)
+      _q.lerpVectors(body.N[i], body.N[i + 1], a); _q.addScaledVector(_w, -_q.dot(_w)).normalize();   // dorsal
+      if (roarK > 0 && M.handS.length) {
+        // the arms reach forward along the spine in the model, so with the neck upright they pointed up by the head: the
+        // shoulders' forward is turned toward the lens and a little down, their back to the sky, so the claws come at the viewer
+        let dm = 9; for (const hs of M.handS) dm = Math.min(dm, Math.abs(k / nb - hs));
+        const wk = roarK * Math.exp(-dm * dm / 0.006);
+        if (wk > 1e-3) {
+          _rq.copy(_cf).negate().addScaledVector(_cfU.set(0, 1, 0), -0.6).normalize();
+          _w.lerp(_rq, 0.85 * wk).normalize();
+          _q.lerp(_cfU, wk); _q.addScaledVector(_w, -_q.dot(_w)).normalize();
+        }
+      }
+      _v.crossVectors(_w, _q);
+      if (M.yFwd) M.m1.makeBasis(_v, _w, _q); else M.m1.makeBasis(_v, _q, _w.negate());
+      b.quaternion.setFromRotationMatrix(M.m1); b.scale.copy(M.one);
+    }
+    // eyes and hands in the world: the eye glow, the trails, and the pearl in the front hand
+    for (let i = 0; i < 2; i++) { inkModelAt(0, M.eyeR[i], M.eyeW[i]); const s = M.glows[i]; s.position.copy(M.eyeW[i]); s.scale.setScalar(M.eyeRad * sc * (7 + 1.2 * Math.sin(t * 3.1 + i))); s.material.opacity = 0.75 * smooth(0.5, 1, M.k); }
+    for (let i = 0; i < M.handR.length; i++) { const f = Math.min(nb - 1e-3, M.handS[i] * nb), k = Math.floor(f);
+      inkModelAt(k, M.handR[i], M.handW[i]); M.handW[i].lerp(inkModelAt(k + 1, M.handR[i], _v), f - k); }
+    if (M.wh) inkWhiskersStep(dt, t);
+    if (M.paper) {   // the paper discs: one per joint, a wide one for the head and mane, one per hand
+      const c = M.padC; let j = 0;
+      const put = (v, w) => { c[j * 4] = v.x; c[j * 4 + 1] = v.y; c[j * 4 + 2] = v.z; c[j * 4 + 3] = w; j++; };
+      for (let k = 0; k <= nb; k++) put(M.bones[k].position, M.rad[k] * sc * 4.6 + (k === 0 ? 1.5 : 0.75) * sc * 3.1);
+      for (let i = 0; i < M.handW.length; i++) put(M.handW[i], 1.3 * sc * 3.1);
+      M.paper.geometry.instanceCount = j; M.paper.geometry.attributes.aC.needsUpdate = true;
+    }
+    // ink leaving the body: drops falling from it and wisps pulled off its edge (the body itself stays whole)
+    if (M.on && AUR.pts && !reduce && !intro.drive) {
+      const pp = M.pp || (M.pp = new Float32Array((nb + 1) * 3)), idt = 1 / Math.max(dt, 1e-3);
+      const hs = M.ppOk ? Math.min(12, Math.hypot(M.bones[2].position.x - pp[6], M.bones[2].position.y - pp[7], M.bones[2].position.z - pp[8]) * idt) : 0;
+      M.acc += dt * (small ? 14 : 34) * (1 + hs * 0.25);
+      while (M.acc >= 1) {
+        M.acc -= 1;
+        const k = 1 + Math.floor(Math.random() * (nb - 1)), b = M.bones[k], r = M.rad[k] * sc;
+        // (w87, owner) nothing drips down: the ink streams back against the way the joint travels (a speed effect), and a
+        // joint at rest sheds nothing
+        const vx = M.ppOk ? (b.position.x - pp[k * 3]) * idt : 0, vy = M.ppOk ? (b.position.y - pp[k * 3 + 1]) * idt : 0, vz = M.ppOk ? (b.position.z - pp[k * 3 + 2]) * idt : 0, sp = Math.hypot(vx, vy, vz);
+        if (M.ppOk) {   // (w84) splatter: a fast joint flings drops off, thrown back along its path
+          if (sp > 2.2 && sp < 40 && Math.random() < 0.5) { auraSpawn(t, b.position.x, b.position.y, b.position.z, -vx * 0.3 + (Math.random() - 0.5) * 1.6, -vy * 0.3 + (Math.random() - 0.2) * 1.4, -vz * 0.3 + (Math.random() - 0.5) * 1.6, 0.04 + Math.random() * 0.09, 0.9 + Math.random() * 0.8, 1); continue; }
+        }
+        _v.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+        const x = b.position.x + _v.x * r, y = b.position.y + _v.y * r, z = b.position.z + _v.z * r;
+        if (sp < 0.5 || sp >= 40) continue;
+        const bk = 0.45 + Math.random() * 0.5;
+        if (Math.random() < 0.8) auraSpawn(t, x, y, z, -vx * bk + _v.x * 0.12, -vy * bk + _v.y * 0.12, -vz * bk + _v.z * 0.12, 0.045 + Math.random() * 0.07, 0.5 + Math.random() * 0.5, 1);   // a streak of ink left behind
+        else auraSpawn(t, x, y, z, -vx * 0.3 + _v.x * 0.3, -vy * 0.3 + _v.y * 0.2, -vz * 0.3 + _v.z * 0.3, (0.08 + Math.random() * 0.1) * (0.6 + r), 0.7 + Math.random() * 0.5, 1);   // a small wisp
+      }
+      for (let k = 0; k <= nb; k++) { const q = M.bones[k].position; pp[k * 3] = q.x; pp[k * 3 + 1] = q.y; pp[k * 3 + 2] = q.z; }
+      M.ppOk = true;
+    }
+  }
 
   await __Y('lanterns');
   // ---------------------------------------------------------------- lanterns
@@ -1894,12 +3233,14 @@ async function boot() {
 
   // (墨龍 12, SPEC 5の9) the finale: four brush-stroke flame ribbons from the lanterns into a fireball at the mouth,
   // a pillar of flame into the night, sparks raining down; and a gold gem the dragon always holds in its right fore claw
+  const ATK_WU = 2.1, ATK_REL = 2.95, ATK_HIT = 3.1, ATK_AIM = 0.05;   // (w87b) the roar as an attack, in s after FIN_BURST: wind-up from, release, the ink reaches the lens; snout this far above the lens
   const FIN_CH = 4.2, FIN_LA = 6.4, FIN_BURST = 8.3, MOUTH_AHEAD = 0.3;
+  const FIN_RUSH = [0.35, 1.35];   // (w87i) the rush to the sky over the lanterns (s after the grab)
   const FIN_WO = 0.04;   // (w38) owner: no gap between the two convergences (was 0.32)   // (w24) the second hit (white-out) this long after the first, in finale time (~1.6 s real in the slow motion)
   // (w52) the sky part of the finale: the dragon leaves no smoke there
   function finSky() { return state.ascendT >= 0 && orb.grabT >= 0 && U.uTime.value - orb.grabT > 1.0; }
   const FIN_IMP = 0.75, FIN_HANG = 0.55, ASC_END_W = [13.2, 14.6, 16.0, 17.6];   // (w13) implosion, hang at the top, ember waves   // charge, launch, burst (s after the climb starts)
-  const FIN = { on: !reduce, rib: [], col: null, sp: null, spN: reduce ? 0 : 7000, shake: 0, rsh: 0, spHead: 0, struck: false, sparkT: -1, gem: null, top: new THREE.Vector3() };
+  const FIN = { mpT: -1, chH: null, on: !reduce, rib: [], col: null, sp: null, spN: reduce ? 0 : 7000, shake: 0, rsh: 0, spHead: 0, struck: false, sparkT: -1, gem: null, top: new THREE.Vector3() };
   {
     const fireMat = (a, b) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
       uniforms: { uTime: U.uTime, uA: { value: 0 }, uC0: { value: new THREE.Color(a) }, uC1: { value: new THREE.Color(b) } },
@@ -1910,13 +3251,13 @@ async function boot() {
         + ' float a = uA * pow(f, 1.6) * smoothstep(0.0, 0.25, x) * smoothstep(1.0, 0.92, x) * (0.55 + 0.45 * fl);'
         + ' vec3 c = mix(uC1, uC0, pow(f, 3.0)); gl_FragColor = vec4(c * a, a); }' });
     // (w8) the gather: motes torn from the lanterns (and, in the charge, from the whole sky) spiral into the mouth
-    FIN.mN = reduce ? 0 : 2000;
+    FIN.mN = reduce ? 0 : 130; FIN.mL = 85; FIN.mK = 10; FIN.mS = new Float32Array(10 * 4);   // (w87j4, owner "帯が多すぎるんかもな") 260/170 -> 130/85; (w78) owner: lighter, and a swirl - 260 long curved trails, not 2000 soft blobs
     {
       const n = Math.max(1, FIN.mN), g = new THREE.BufferGeometry();
-      FIN.mD = new Float32Array(n * 9); FIN.mC = new Float32Array(n * 9);
+      FIN.mD = new Float32Array(n * 54); FIN.mC = new Float32Array(n * 54);   // 9 segments (18 vertices) a trail
       FIN.mT0 = new Float32Array(n); FIN.mDur = new Float32Array(n); FIN.mPh = new Float32Array(n); FIN.mO = new Float32Array(n * 3);
       for (let i = 0; i < FIN.mN; i++) {
-        const lamp = i < 1300;
+        const lamp = i < FIN.mL;
         FIN.mT0[i] = lamp ? 1.7 + R0() * 2.6 : FIN_CH - 0.3 + R0() * (FIN_LA - FIN_CH - 0.9);
         FIN.mDur[i] = lamp ? 1.1 + R0() * 0.7 : 0.8 + R0() * 0.6;
         FIN.mPh[i] = R0() * 6.283;
@@ -1924,23 +3265,68 @@ async function boot() {
         FIN.mO[i * 3] = _v.x * rr; FIN.mO[i * 3 + 1] = _v.y * rr; FIN.mO[i * 3 + 2] = _v.z * rr;
       }
       g.setAttribute('position', new THREE.BufferAttribute(FIN.mD, 3)); g.setAttribute('color', new THREE.BufferAttribute(FIN.mC, 3));
-      FIN.m = new THREE.Points(g, new THREE.PointsMaterial({ map: softTex, size: 0.36, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      FIN.m = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));   // each trail follows the mote's own spiral back from its head
       FIN.m.frustumCulled = false; FIN.m.visible = false; FIN.m.renderOrder = 6; scene.add(FIN.m);
     }
+    // (w87j, owner "４つの行灯からあつめてるってゆーのがほしい…だいなみっくに") once the dragon stops over the lanterns, each
+    // lantern in turn is torn into one thick stream of ink and fire that whips up in a swelling arc into the mouth, flows
+    // for a breath and is sucked in tail first
+    FIN.stN = reduce ? 0 : 4; FIN.stK = 48; FIN.st = [];
+    for (let i = 0; i < FIN.stN; i++) {
+      const K = FIN.stK, g = new THREE.BufferGeometry(), pos = new Float32Array(K * 2 * 3), uv = new Float32Array(K * 2 * 2), idx = [];
+      for (let k = 0; k < K; k++) { uv[k * 4] = k / (K - 1); uv[k * 4 + 1] = 0; uv[k * 4 + 2] = k / (K - 1); uv[k * 4 + 3] = 1; }
+      for (let k = 0; k < K - 1; k++) { const a = k * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx);
+      const u = { uHead: { value: 0 }, uTail: { value: 0 }, uFlow: { value: 0 }, uSeed: { value: i * 7.13 + 1.0 }, uA: { value: 0 } };
+      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false,
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform float uHead, uTail, uFlow, uSeed, uA; varying vec2 vUv;'
+          + ' float hh(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }'
+          + ' float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);'
+          + '  return mix(mix(hh(i), hh(i + vec2(1.0, 0.0)), f.x), mix(hh(i + vec2(0.0, 1.0)), hh(i + 1.0), f.x), f.y); }'
+          + ' void main(){ float x = vUv.x, y = vUv.y * 2.0 - 1.0;'
+          // (w87j2, owner "集め方の帯がださい") no solid band: the lantern's fire is pulled out as loose threads that stream
+          // into the mouth in comet-like dashes, each thread wavering on its own, with embers flung along them
+          + '  float hd = uHead + 0.04 * (vn(vec2(y * 3.0, uSeed)) - 0.5), tl = uTail + 0.06 * (vn(vec2(y * 4.0, uSeed + 3.0)) - 0.5);'
+          + '  float on = smoothstep(hd, hd - 0.03, x) * smoothstep(tl, tl + 0.08, x);'
+          + '  float fire = 0.0, ink = 0.0;'
+          + '  for (int k = 0; k < 3; k++) { float fk = float(k), h1 = hh(vec2(fk, uSeed)), h2 = hh(vec2(fk + 7.0, uSeed));'
+          + '   float yc = (0.35 + 0.3 * h1) * (1.0 - 0.75 * x * x) * cos(x * (3.2 + 1.6 * h2) - uFlow * 0.35 + fk * 2.094) + 0.12 * (vn(vec2(x * 4.0 - uFlow * 0.15, fk * 3.0 + uSeed)) - 0.5);'
+          + '   float wk = (0.022 + 0.014 * h2) * (1.0 - 0.4 * x)   /* (w87j4, owner "赤いのも黒いのとおんなじくらいで") line-thin, like the black swirl */, d = abs(y - yc);'
+          + '   float ph = fract(x * (3.0 + 3.0 * h2) - uFlow * (0.16 + 0.08 * h1) + h1), cm = pow(ph, 2.5) * smoothstep(1.0, 0.94, ph);'
+          + '   fire = max(fire, smoothstep(wk, wk * 0.3, d) * (0.25 + 0.75 * cm));'
+          + '   ink = max(ink, smoothstep(wk * 2.2, wk, d) * (0.1 + 0.4 * cm)); }'
+          // embers: small sparks in cells that drift with the flow
+          + '  vec2 ec = vec2(x * 46.0 - uFlow * 0.9, y * 5.0 + 9.0), ei = floor(ec); float eh = hh(ei + uSeed);'
+          + '  vec2 ep = fract(ec) - vec2(0.5 + 0.35 * (hh(ei + 3.1) - 0.5), 0.5 + 0.6 * (hh(ei + 5.7) - 0.5));'
+          + '  float em = step(0.93, eh) * smoothstep(0.22, 0.05, length(ep * vec2(1.0, 0.45)));'
+          + '  fire = max(fire, em); ink = max(ink, em * 0.6);'
+          + '  float glow = smoothstep(0.45, 0.0, abs(y)) * (0.5 + 0.5 * vn(vec2(x * 6.0 - uFlow * 0.4, uSeed)));'
+          + '  float a = on * max(fire, ink * 0.1) * uA;'
+          + '  vec3 c = mix(vec3(0.6, 0.13, 0.05), vec3(0.95, 0.28, 0.07), smoothstep(0.02, 0.35, fire));'
+          + '  c = mix(c, vec3(0.86, 0.3, 0.12), (1.0 - smoothstep(0.0, 0.3, fire)) * glow * 0.8);'
+          + '  c = mix(c, vec3(1.0, 0.8, 0.38), smoothstep(0.6, 1.0, fire) * 0.85);'
+          + '  c = mix(c, vec3(1.0, 0.96, 0.82), smoothstep(0.92, 1.0, fire) * 0.7);'
+          + '  if (a < 0.01) discard; gl_FragColor = vec4(c, a); }' }));
+      m.frustumCulled = false; m.visible = false; m.renderOrder = 7; scene.add(m);
+      FIN.st.push({ m, u, pos, t0: 1.5 });   // (w87j3, owner "帯がそれぞれタイムラグあるからいっきにあつめて") all four at once
+    }
+    FIN.stA = new THREE.Vector3(); FIN.stB = new THREE.Vector3(); FIN.stC = new THREE.Vector3(); FIN.stD = new THREE.Vector3();
     // (w8) two screen layers drawn over the scene: the world darkens in the charge; the burst whites it out and the sky burns red
     {
       const quad = new THREE.PlaneGeometry(2, 2), vs = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
-      FIN.fxU = { uBar: { value: 0 }, uDark: { value: 0 }, uFlash: { value: 0 }, uGlow: { value: 0 }, uC: { value: new THREE.Vector2(0.5, 0.5) }, uAsp: { value: 1 } };
+      FIN.fxU = { uBar: { value: 0 }, uDark: { value: 0 }, uFlash: { value: 0 }, uGlow: { value: 0 }, uC: { value: new THREE.Vector2(0.5, 0.5) }, uAsp: { value: 1 }, uPap: { value: 0 } };
       const dark = new THREE.Mesh(quad, new THREE.ShaderMaterial({ uniforms: FIN.fxU, transparent: true, depthTest: false, depthWrite: false, fog: false, vertexShader: vs,
-        fragmentShader: 'uniform float uDark, uAsp, uBar; uniform vec2 uC; varying vec2 vUv; void main(){'
+        fragmentShader: 'uniform float uDark, uAsp, uBar, uPap; uniform vec2 uC; varying vec2 vUv; void main(){'
           + ' float v = length((vUv - uC) * vec2(uAsp, 1.0)); float a = uDark * (0.35 + 0.65 * smoothstep(0.15, 0.9, v));'
-          + ' a = max(a, step(vUv.y, uBar) + step(1.0 - uBar, vUv.y));'
+          + ' a = max(a, (step(vUv.y, uBar) + step(1.0 - uBar, vUv.y)) * (1.0 - uPap));'   // (w87j15) no letterbox on paper: the paper pass read the bars' edges as two ruled lines across the clouds
           + ' gl_FragColor = vec4(0.02, 0.0, 0.01, a); }' }));
       const lit = new THREE.Mesh(quad, new THREE.ShaderMaterial({ uniforms: FIN.fxU, transparent: true, depthTest: false, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, vertexShader: vs,
-        fragmentShader: 'uniform float uFlash, uGlow, uAsp; uniform vec2 uC; varying vec2 vUv; void main(){'
+        fragmentShader: 'uniform float uFlash, uGlow, uAsp, uPap; uniform vec2 uC; varying vec2 vUv; void main(){'
           + ' float v = length((vUv - uC) * vec2(uAsp, 1.0));'
-          + ' vec3 c = vec3(1.0, 0.93, 0.8) * uFlash * (0.45 + 0.55 * exp(-v * v * 6.0))'
-          + ' + vec3(0.75, 0.2, 0.05) * uGlow * (0.05 + 0.6 * exp(-v * v * 3.5)) + vec3(1.0, 0.55, 0.15) * uGlow * 0.4 * exp(-v * v * 14.0);'
+          // (w87b) uPap 1 on paper: light over the whole view would be read as a dark wash over the whole sheet; only the tight glow stays (vermilion)
+          + ' vec3 c = vec3(1.0, 0.93, 0.8) * uFlash * (0.45 + 0.55 * exp(-v * v * 6.0)) * (1.0 - uPap)'
+          + ' + vec3(0.75, 0.2, 0.05) * uGlow * (0.05 + 0.6 * exp(-v * v * 3.5)) * (1.0 - uPap) + vec3(1.0, 0.55, 0.15) * uGlow * 0.4 * exp(-v * v * 14.0);'
           + ' gl_FragColor = vec4(c, 1.0); }' }));
       FIN.impU = { uCol: { value: new THREE.Vector3(0.96, 0.93, 0.85) }, uK: { value: 0 }, uT: { value: 0 }, uC: FIN.fxU.uC, uAsp: FIN.fxU.uAsp, uRg: { value: 0 }, uRp: { value: 0 }, uV: { value: 0 }, uE: { value: 0 }, uEk: { value: 0 }, uBr: { value: 0 }, uSp: { value: 0 }, uSpk: { value: 0 } };
       const impW = new THREE.Mesh(quad, new THREE.ShaderMaterial({ uniforms: FIN.impU, transparent: true, depthTest: false, depthWrite: false, fog: false, vertexShader: vs,
@@ -2092,9 +3478,9 @@ async function boot() {
     FIN.gem.visible = false; FIN.gem.renderOrder = 5; scene.add(FIN.gem);
     // (墨龍 16 w69) 火焔宝珠: a flame halo with a pointed top behind the jewel, embers drifting up
     FIN.halo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ fog: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uTime: U.uTime, uGlow: FIN.gem.material.uniforms.uGlow, uR: { value: DS * 0.3 }, uK: GEM_K },
+      uniforms: { uTime: U.uTime, uGlow: FIN.gem.material.uniforms.uGlow, uR: { value: DS * 0.3 }, uK: GEM_K, uPaperK: U.uPaperK },
       vertexShader: 'uniform float uR; varying vec2 vP; void main(){ vP = position.xy * vec2(8.0, 11.0) + vec2(0.0, 2.3); vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); mv.xy += vP * uR; gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'uniform float uTime, uGlow, uK; varying vec2 vP;'
+      fragmentShader: 'uniform float uTime, uGlow, uK, uPaperK; varying vec2 vP;'
         + 'float hs(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }'
         + 'float vn(vec2 x){ vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mix(hs(i), hs(i + vec2(1,0)), f.x), mix(hs(i + vec2(0,1)), hs(i + vec2(1,1)), f.x), f.y); }'
         + 'float fbm(vec2 p){ return vn(p) * 0.55 + vn(p * 2.1 + 3.7) * 0.3 + vn(p * 4.3 + 9.1) * 0.15; }'
@@ -2116,12 +3502,12 @@ async function boot() {
         + ' for (int i = 0; i < 7; i++) { float fi = float(i), ph = fract(t * (0.09 + 0.02 * hs(vec2(fi, 3.0))) + fi * 0.37);'
         + '  vec2 e = vec2(sin(fi * 12.9) * 1.7 + sin(t * 0.8 + fi * 2.1) * 0.5 * ph * 2.0, -0.8 + ph * 8.0) - p;'
         + '  em += vec3(1.0, 0.7, 0.3) * exp(-dot(e, e) * 130.0) * sin(ph * 3.1416) * (0.6 + 0.4 * sin(t * 9.0 + fi * 5.0)); }'
-        + ' vec3 c = (fl * 1.000 + bloom * 1.000) * pulse + em * 1.6;'
+        + ' vec3 c = (fl * (1.0 - 0.45 * uPaperK) + bloom * (1.0 - uPaperK)) * pulse + em * 1.6 * (1.0 - uPaperK);'   // (w86) on paper: the flame's own line only
         + ' float fade = smoothstep(4.0, 3.2, abs(p.x)) * smoothstep(-3.2, -2.4, p.y) * smoothstep(7.8, 6.6, p.y);'
         + ' gl_FragColor = vec4(c * fade * uK, 1.0); }' }));
     FIN.halo.frustumCulled = false; FIN.halo.renderOrder = 6; FIN.gem.add(FIN.halo);
     FIN.grip = new THREE.Vector3(); FIN.gripN = new THREE.Vector3(); FIN.gemC = new THREE.Vector3(); FIN.gh = new THREE.Vector3(); FIN.gq = new THREE.Vector3();
-    FIN.ballP = new THREE.Vector3(); FIN.rP = new THREE.Vector3(); FIN.rT = new THREE.Vector3(); FIN.mHome = new THREE.Vector3(); FIN.mCur = new THREE.Vector3(); FIN.roarD = 0; FIN.rA = new THREE.Vector3(); FIN.rB = new THREE.Vector3(); FIN.sndR = false; FIN.kid = [false, false]; FIN.kidT = [-9, -9]; FIN.kidP = [new THREE.Vector3(), new THREE.Vector3()]; FIN.b0 = new THREE.Vector3(); FIN.b1 = new THREE.Vector3();
+    FIN.ballP = new THREE.Vector3(); FIN.mHome = new THREE.Vector3(); FIN.mCur = new THREE.Vector3(); FIN.roarD = 0; FIN.rA = new THREE.Vector3(); FIN.rB = new THREE.Vector3(); FIN.sndR = false; FIN.kid = [false, false]; FIN.kidT = [-9, -9]; FIN.kidP = [new THREE.Vector3(), new THREE.Vector3()]; FIN.b0 = new THREE.Vector3(); FIN.b1 = new THREE.Vector3();
     FIN.ts = 1; FIN.low = 0; FIN.kickF = 0; FIN.camInit = false; FIN.camT = new THREE.Vector3(); FIN.cv = new THREE.Vector3(); FIN.camW = 0; FIN.camZ = 1; FIN.fl = 0; FIN.glow = 0; FIN.pulse = 0; FIN.beatI = 0; FIN.sndC = false; FIN.sndS = false; FIN.sndR = false;
     FIN.kid = [false, false, false, false]; FIN.kidT = [-9, -9, -9, -9]; FIN.kidP = [0, 1, 2, 3].map(() => new THREE.Vector3());
     // (w54) the roar made visible: rings of breath pushed out of the mouth (ink outside, gold inside)
@@ -2131,7 +3517,7 @@ async function boot() {
         const grp = new THREE.Group(); grp.visible = false; grp.renderOrder = 6;
         const mI = new THREE.Mesh(gI, new THREE.MeshBasicMaterial({ color: 0x14110e, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
         const mG = new THREE.Mesh(gG, new THREE.MeshBasicMaterial({ color: 0xe8b85a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-        grp.add(mI, mG); scene.add(grp); FIN.rings.push({ grp, mI, mG, t0: -9, p: new THREE.Vector3() });
+        grp.add(mI, mG); scene.add(grp); FIN.rings.push({ grp, mI, mG, t0: -9, p: new THREE.Vector3(), d: new THREE.Vector3() });
       } }
     FIN.path = 0; FIN.tp = new THREE.Vector3(); FIN.tv = new THREE.Vector3(); FIN.tpOk = false; FIN.mq = new THREE.Quaternion(); FIN.mAx = new THREE.Vector3();
     // (w11) the cloud deck the fireball punches through: soft billows, lit from below, blown away by the burst
@@ -2339,10 +3725,10 @@ async function boot() {
       orb.src.push({ p: L.world.clone().add(_v.set((R0() - 0.5) * 0.3, (R0() - 0.2) * 0.4, (R0() - 0.5) * 0.3)), d: R0() * 0.55, bulge: new THREE.Vector3((R0() - 0.5) * 3, 1 + R0() * 2, (R0() - 0.5) * 3) });
     }
     orb.grabT = state.ascendT; orb.k = 0; orb.g.visible = true; orb.pts.visible = false;   // (墨龍 12) climbs at once
-    FIN.pT = -1; if (FIN.moonDir) FIN.moonDir.set(0, 0, 0); FIN.struck = false; FIN.popped = false; FIN.glit = false; FIN.kick = false; FIN.kid = [false, false, false, false]; FIN.shake = 0; FIN.rsh = 0;
+    FIN.pT = -1; if (FIN.moonDir) FIN.moonDir.set(0, 0, 0); FIN.struck = false; FIN.popped = false; FIN.glit = false; FIN.hit = false; FIN.hsEnd = 0; FIN.splT = -1; FIN.rel = false; FIN.relT = -1; FIN.kick = false; FIN.kid = [false, false, false, false]; FIN.shake = 0; FIN.rsh = 0;
     FIN.xT = -1; if (FIN.fx) for (const p of FIN.fx) { p.on = false; p.m.visible = false; } if (FIN.ring) FIN.ring.visible = false;
     FIN.boomI = 0; if (FIN.emOn) FIN.emOn.fill(0); if (FIN.em) FIN.em.visible = false; if (FIN.im) FIN.im.visible = false;
-    FIN.kamuro = false; FIN.wo = false; if (FIN.sh) FIN.sh.visible = false; FIN.impF = -1; FIN.beatI = 0; FIN.sndC = false; FIN.sndS = false; FIN.sndR = false; FIN.fl = 0; FIN.glow = 0; FIN.pulse = 0; FIN.tpOk = false;
+    FIN.mpT = -1; FIN.mSlam = false; FIN.bgK = 0; FIN.chH = null; FIN.kamuro = false; FIN.wo = false; if (FIN.sh) FIN.sh.visible = false; FIN.impF = -1; FIN.beatI = 0; FIN.sndC = false; FIN.sndS = false; FIN.sndR = false; FIN.fl = 0; FIN.glow = 0; FIN.pulse = 0; FIN.tpOk = false;
     tally.classList.add('done');
     announce('四つの灯がそろいました。龍が空へ昇り、灯の炎を集めます。');
   }
@@ -2429,7 +3815,6 @@ async function boot() {
     if (!state.entered) { az += 0.38; el += 0.16; R *= 1.3; }
     tgt.copy(LY.T0);
     pos.set(tgt.x + R * Math.sin(az) * Math.cos(el), LY.T0.y + R * Math.sin(el), tgt.z + R * Math.cos(az) * Math.cos(el));
-    if (FIN.rP) { FIN.rP.copy(pos); FIN.rT.copy(tgt); }   // (w47) the room frame the moon settles into
     if (cam.lift > 0.001) {
       // frame the moon (plus the dragon circling up to it) on any aspect ratio
       const tanV = Math.tan(THREE.MathUtils.degToRad(LY.fov / 2));
@@ -2444,7 +3829,10 @@ async function boot() {
       // (w8) the finale camera: aim at the mouth / the ball, nearer in the charge and wider for the burst
       if (FIN.camW > 0.001) {
         FIN.cv.subVectors(pos, tgt).multiplyScalar(1 + (FIN.camZ - 1) * FIN.camW); tgt.lerp(FIN.camT, FIN.camW);
-        const L = FIN.cv.length(); FIN.cv.y -= L * 0.5 * FIN.low; FIN.cv.setLength(L);   // (w9) from below, looking up at it
+        // (w87f, measured: through the charge the lens sat ~10 below a head at 11-15, a 50 deg look up that showed only the chin and
+        // a foreshortened neck) the look up is eased while the dragon rears and spits
+        const L = FIN.cv.length() * (1 + 0.2 * (FIN.side || 0)); FIN.cv.y -= L * 0.5 * FIN.low * (1 - 0.65 * (FIN.side || 0)); FIN.cv.setLength(L);   // (w9) from below, looking up at it
+        if (FIN.side > 0) FIN.cv.applyAxisAngle(_UPV, 0.2 * FIN.side);   // (w87f) a three-quarter view of the rearing neck
         pos.copy(tgt).add(FIN.cv);
         // (w9) a hand-held camera: a slow uneven drift, never still
         const hw = L * 0.012 * FIN.camW;
@@ -2453,6 +3841,7 @@ async function boot() {
       }
     }
   }
+  const _UPV = new THREE.Vector3(0, 1, 0);
   function sectionPose(i, pos, tgt, t) {
     const home = lamps[i].home;
     _w.set(LY.T0.x, 0, LY.T0.z + LY.R).sub(_q.set(home.x, 0, home.z)).normalize();
@@ -2593,7 +3982,7 @@ async function boot() {
     g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { uPx: { value: renderer.getPixelRatio() * innerHeight * 0.5 } },
+      uniforms: { uPx: { value: renderer.getPixelRatio() * innerHeight * 0.5 }, uPaperK: U.uPaperK, uPaperC: U.uPaperC, uPaperRes: U.uPaperRes, uKeep: { value: small ? 0.2 : 0.4 }, uSpeck: SPECK },
       vertexShader: /* glsl */`
         attribute float aSize; attribute float aA; attribute float aKind; attribute float aSeed;
         uniform float uPx; varying float vA; varying float vKind; varying float vSeed;
@@ -2605,6 +3994,8 @@ async function boot() {
         }`,
       fragmentShader: /* glsl */`
         varying float vA; varying float vKind; varying float vSeed;
+        uniform vec2 uPaperRes; uniform float uKeep; uniform float uSpeck;
+        ${PAPER_GLSL}
         float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
@@ -2625,11 +4016,21 @@ async function boot() {
           if (vKind > 1.5) col = vec3(0.95, 0.62, 0.18) * 1.7 * (0.6 + 0.7 * n(p * 2.0 + vSeed * 50.0));   // gold leaf, a little uneven
           float aOut = m * vA;
           if (aOut < 0.01) discard;
+          // (w86) on the paper room the drops are ink specks on the sheet: fewer of them, no mist (a soft sprite over a wash
+          // wipes it white) and no gold leaf. They are drawn once more into the paper pass's ink target (uSpeck 1); as
+          // negatives in the room target they dragged its blurred levels down and left a white ring round each speck.
+          if (uSpeck > 0.5) {
+            if (vKind > 0.5 || fract(vSeed * 37.0) > uKeep || aOut < 0.5 || paperMask(gl_FragCoord.xy / uPaperRes) < 0.5) discard;
+            gl_FragColor = vec4(vec3(0.93), 1.0); return;
+          }
+          float pm = paperMask(gl_FragCoord.xy / uPaperRes);
+          if (pm >= 1.0) discard;
+          aOut *= 1.0 - pm;
           gl_FragColor = vec4(col, aOut);
           #include <colorspace_fragment>
         }`,
     });
-    const pts = new THREE.Points(g, mat); pts.frustumCulled = false; pts.renderOrder = 2; scene.add(pts);
+    const pts = new THREE.Points(g, mat); pts.frustumCulled = false; pts.renderOrder = 2; scene.add(pts); PAPER.fx = pts;
     let next = 0, acc = 0, burst = 0, wasDash = false; const lastV = new THREE.Vector3();
     function emit(p, v, k, s, l) {
       const i = next; next = (next + 1) % M;
@@ -2655,7 +4056,7 @@ async function boot() {
       while (on && burst >= 1) {
         burst -= 1;
         // burst: off the head/crest region and the claws, flung wide
-        const fromClaw = legs.length && legs[0].st.mesh.visible && R0() < 0.35;   // (kenshou) hidden legs keep stale points
+        const fromClaw = legs.length && legs[0].on && R0() < 0.35;   // (kenshou) hidden legs keep stale points
         const lg = fromClaw ? legs[Math.floor(R0() * legs.length)] : null;
         _e.copy(lg && lg.pts ? lg.pts[3] : Pd[1 + Math.floor(R0() * 6)]);
         _es.set(R0() - 0.5, R0() - 0.2, R0() - 0.5).normalize();
@@ -2831,7 +4232,8 @@ async function boot() {
 
   function pickIntro() {
     if (reduce) return 'reduce';
-    try { if (localStorage.getItem(INTRO_SEEN)) return 'short'; } catch (e) { /* storage off: full */ }
+    // (w87f, owner 2026-12-13) every visit gets the full opening: the short one read as an old version on a reload
+    // try { if (localStorage.getItem(INTRO_SEEN)) return 'short'; } catch (e) { /* storage off: full */ }
     return 'full';
   }
   function startIntro(kind) {
@@ -2873,15 +4275,15 @@ async function boot() {
       sound.intro(kind, intro.ink);
     }
   }
-  function finishIntro(skipped) {
+  function finishIntro(skipped, keepSound) {
     if (intro.state !== 'playing') return;
     intro.state = 'done'; intro.skipped = skipped; intro.drive = false;
     INTRO_K.value = 0; INTRO_F.value = 0; INTRO_CUT.value = 0; dropMesh.visible = false; FLARE.value = 0; glowMesh.visible = false;
-    dimEl.style.opacity = 0; inkCv.style.opacity = 0; inkG.setTransform(1, 0, 0, 1, 0, 0); inkG.clearRect(0, 0, inkCv.width, inkCv.height);
+    dimEl.style.opacity = 0; dimEl.style.webkitMaskImage = ''; dimEl.style.maskImage = ''; inkCv.style.opacity = 0; inkG.setTransform(1, 0, 0, 1, 0, 0); inkG.clearRect(0, 0, inkCv.width, inkCv.height);
     smearCv.style.opacity = 0; smG.clearRect(0, 0, smearCv.width, smearCv.height);
     if (splat) splat.clear();
     if (skipped) {
-      sound.introStop();
+      if (!keepSound) sound.introStop();
       const wu = water.material.uniforms; wu.uDropA.value.w = 0; wu.uDropB.value.w = 0;
       idlePoint(U.uTime.value, _w);
       for (let i = 0; i < N; i++) P[i].set(_w.x - i * SEG * 0.9, Math.max(0.2, _w.y - i * SEG * 0.25), _w.z - i * SEG * 0.2);
@@ -3154,6 +4556,9 @@ async function boot() {
   function drawBloom(T) {
     // reduced motion: a sumi bloom opens from the centre, then lifts away
     const g = inkG, w = inkCv.width, h = inkCv.height, m = Math.hypot(w, h) * 0.6;
+    if (PAPER.ok !== false) {   // (w87) the room is paper already: a blank sheet lifts off it, no black bloom in between
+      g.fillStyle = '#ece5d2'; g.fillRect(0, 0, w, h); inkCv.style.opacity = (1 - smooth(0.1, 0.9, T)).toFixed(3); return;
+    }
     g.fillStyle = '#07060a'; g.fillRect(0, 0, w, h);
     const e = 1 - Math.pow(1 - Math.min(1, T / 0.65), 3), R = Math.max(1, m * e);
     const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, R);
@@ -3163,12 +4568,120 @@ async function boot() {
     inkCv.style.opacity = (1 - smooth(0.55, 1.0, T)).toFixed(3);
   }
 
+  const tHash = (i) => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+  // (w87g, owner 2026-12-13 "せっかくかみひきさいたのにまたひきさくんのはあかん") no second tear: the dark is ink, and
+  // water drops onto it; three drops land one after another and the ink blooms back from each (a ragged, lobed edge
+  // with a soft bleed and a darker tide line), and the room is what lies under the ink. Gone by s ~0.95
+  function tearOpen(s, u) {
+    const g = inkG, w = inkCv.width, h = inkCv.height, dg = Math.hypot(w, h);
+    inkCv.style.opacity = (1 - smooth(0.82, 1, u)).toFixed(3);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, w, h);
+    g.fillStyle = '#07060a'; g.fillRect(0, 0, w, h);
+    const drops = [[0.5, 0.5, 0, 0.62], [0.24, 0.3, 0.1, 0.42], [0.78, 0.72, 0.17, 0.46]];
+    const blob = (i, r) => {
+      const cx = drops[i][0] * w, cy = drops[i][1] * h, M = 56; g.beginPath();
+      for (let j = 0; j <= M; j++) {
+        const th = j / M * Math.PI * 2, jj = j % M;
+        const k = 1 + 0.16 * Math.sin(th * 3 + tHash(i * 7) * 6.3) + 0.1 * Math.sin(th * 7 + tHash(i * 7 + 1) * 6.3) + 0.07 * (tHash(i * 211 + jj) - 0.5);
+        const x = cx + Math.cos(th) * r * k, y = cy + Math.sin(th) * r * k;
+        if (j) g.lineTo(x, y); else g.moveTo(x, y);
+      }
+      g.closePath();
+    };
+    const R = [];
+    for (let i = 0; i < 3; i++) {
+      const q = smooth(drops[i][2], drops[i][2] + 0.7, s), e = 1 - Math.pow(1 - q, 2.2);
+      R.push(e * dg * drops[i][3]);
+    }
+    // the bloom: cut with a soft edge (the shadow is erased too, so the edge bleeds)
+    g.globalCompositeOperation = 'destination-out'; g.shadowColor = 'rgba(0,0,0,1)'; g.shadowBlur = dg * 0.018;
+    for (let i = 0; i < 3; i++) if (R[i] > 1) { blob(i, R[i]); g.fill(); }
+    g.shadowBlur = 0; g.globalCompositeOperation = 'source-over';
+    // the tide line just inside each edge: ink pushed out by the water, fading as it spreads
+    for (let i = 0; i < 3; i++) {
+      if (R[i] <= 1) continue;
+      const a = 0.6 * (1 - smooth(drops[i][2] + 0.25, drops[i][2] + 0.75, s));
+      if (a < 0.01) continue;
+      blob(i, R[i] * 0.985); g.strokeStyle = `rgba(7,6,10,${a.toFixed(3)})`; g.lineWidth = dg * 0.006; g.stroke();
+      blob(i, R[i] * 0.95); g.strokeStyle = `rgba(7,6,10,${(a * 0.35).toFixed(3)})`; g.lineWidth = dg * 0.012; g.stroke();
+    }
+  }
+  // (w87h, owner 2026-12-13 "龍がこっちにつっこむとこいらへん" "トランジションは墨つかってなんかかっこいいつなぎに")
+  // the opening's sheet has gone solid ink (its claw marks bled out); the room is already set (the dragon swimming at
+  // rest, no charge at the lens) and one big dry brush stroke sweeps the ink off it, lower left to upper right: the
+  // bristles lead at the middle, the dry edges leave gaps that fill as the brush presses down and fans out, and a few
+  // drops fly off its edge. ~0.12 s of black first, the stroke 0.12..0.55, the spread to the corners till 1.05
+  let wipe = null;
+  const WIPE_END = 1.05;
+  function startInkWipe(t) {
+    finishIntro(true, true);
+    intro.skipped = false;
+    wipe = { t0: performance.now() / 1000 };
+    inkCv.style.zIndex = '12'; inkCv.style.opacity = 1;
+    inkWipe(t);
+    window.__ryuInkBlack = performance.now();
+  }
+  function inkWipe(t) {
+    const s = performance.now() / 1000 - wipe.t0,   // (w87h) wall clock: the first room frames are slow and the sim clock is capped per frame
+      g = inkG, w = inkCv.width, h = inkCv.height, dg = Math.hypot(w, h);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+    if (s >= WIPE_END) { wipe = null; g.clearRect(0, 0, w, h); inkCv.style.opacity = 0; inkCv.style.zIndex = ''; return; }
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = '#07060a'; g.fillRect(0, 0, w, h);
+    const ax = -0.18 * w, ay = 0.9 * h, bx = 1.18 * w, by = 0.1 * h, L = Math.hypot(bx - ax, by - ay);
+    const dx = (bx - ax) / L, dy = (by - ay) / L, nx = -dy, ny = dx;
+    const spX = (u) => ax + (bx - ax) * u + nx * Math.sin(u * Math.PI * 2) * 0.05 * dg;
+    const spY = (u) => ay + (by - ay) * u + ny * Math.sin(u * Math.PI * 2) * 0.05 * dg;
+    const q = Math.min(1, Math.max(0, s / 0.4)), hu = 0.3 + 0.7 * (1 - Math.pow(1 - q, 2.4));
+    const grow = smooth(0.4, 1.0, s), hw = dg * (0.17 + 0.1 * smooth(0.05, 0.4, s) + 0.62 * Math.pow(grow, 1.4));
+    const gap = 1 - smooth(0.3, 0.85, s);
+    const N = 120, M = 48;
+    g.globalCompositeOperation = 'destination-out';
+    g.strokeStyle = '#000'; g.lineCap = 'butt'; g.lineJoin = 'round';
+    // (w87h) the dry brush (kasure): whole bristles stay dry at first (long black streaks left along the stroke, most at
+    // its edges), others run out before the head; the streaks fill in as the brush presses down. The tip leads at the
+    // middle and is pointed. Only q > 0 draws: before that, a beat of black
+    for (let i = 0; i < N && q > 0; i++) {
+      const o = (i / (N - 1)) * 2 - 1 + (tHash(i * 13 + 5) - 0.5) * 0.012, ao = Math.abs(o);
+      if (tHash(i * 97 + 7) < gap * (0.2 + 0.7 * ao)) continue;
+      const uh = hu * (1 - 0.3 * ao * ao) * (1 - gap * 0.35 * tHash(i * 7 + 2) * ao);
+      if (uh <= 0) continue;
+      const u0 = gap * 0.25 * tHash(i * 31 + 9) * ao;
+      g.lineWidth = (2 * hw / N) * (0.9 + 0.9 * tHash(i * 3 + 1)); g.globalAlpha = 0.55 + 0.45 * tHash(i * 19 + 4) + 0.45 * (1 - gap); g.lineCap = "round";
+      g.beginPath();
+      for (let j = 0; j <= M; j++) {
+        const u = u0 + (uh - u0) * j / M;
+        const r = o * hw * (1 + 0.04 * Math.sin(u * 9 + i * 0.7)) * (0.35 + 0.65 * Math.min(1, (uh - u) / 0.12 + 0.2));
+        const x = spX(u) + nx * r, y = spY(u) + ny * r;
+        if (j) g.lineTo(x, y); else g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    // drops flung off the brush's edge onto what it has just cleared, gone as the last ink lifts
+    g.globalCompositeOperation = 'source-over';
+    const fa = 1 - smooth(0.6, 0.95, s);
+    if (fa > 0) {
+      g.fillStyle = '#07060a'; g.globalAlpha = fa;
+      for (let k = 0; k < 36; k++) {
+        const uk = 0.08 + 0.85 * tHash(k * 11 + 3);
+        if (uk > hu) continue;
+        const sd = tHash(k * 5 + 1) < 0.5 ? -1 : 1, rr = hw * (0.55 + 0.4 * tHash(k * 17 + 2)) * sd;
+        const x = spX(uk) + nx * rr + dx * dg * 0.03 * tHash(k + 9), y = spY(uk) + ny * rr + dy * dg * 0.03 * tHash(k + 9);
+        g.beginPath(); g.arc(x, y, dg * (0.0015 + 0.006 * Math.pow(tHash(k * 23 + 4), 2)), 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
+    }
+    inkCv.style.opacity = (1 - smooth(0.85, WIPE_END, s)).toFixed(3);
+  }
   // per frame, before the camera and the dragon
   const SPLAT_T = 1.95;   // the ink hits the lens as the body covers it
   const _ih = new THREE.Vector3();
   function updateIntro(dt, t) {
+    if (wipe) inkWipe(t);
     if (intro.state !== 'playing') return;
     const T = (intro.T = t - intro.t0), K = intro.kind, f = intro.flags;
+    if (intro.ink && window.__shoBlack && !f.sweep) { f.sweep = 1; startInkWipe(t); return; }   // (w87h) see startInkWipe
     if (T >= introLen()) { finishIntro(false); return; }
     if (K === 'reduce') { drawBloom(T); return; }
     if (K === 'full') {
@@ -3185,7 +4698,28 @@ async function boot() {
       INTRO_CUT.value = ink ? (window.__introCut ?? 9) * smooth(2.95, 3.05, T) * (1 - smooth(3.6, 3.9, T)) : 0;
       // (2026-12-10h, kenshou 22) the room comes up out of the dark over 1.5 s on a geometric curve: the screen goes from
       // ~0.027 to ~0.088 mean, so equal ratios per step keep every 0.3 s window under ~30% (a linear fade jumped 55% first)
-      if (ink) { const u = Math.min(1, Math.max(0, (T - 3.4) / 1.5)); dimEl.style.opacity = (smooth(2.8, 3.05, T) * (1 - (Math.pow(3.3, u) - 1) / 2.3)).toFixed(3); }
+      if (ink && PAPER.k >= 1) {
+        // (w87e, owner 2026-12-12 "まだりゅうのなかみがみえて") the dark of the open mouth spreads from the centre over
+        // 2.18..2.52 and covers the frame before the lens reaches the mane and skin (they filled the view from ~2.5)
+        const pre = smooth(2.18, 2.52, T);
+        // (w87f, owner 2026-12-12 "画面黒いだけのじかんながいしいらん。もっとかっこいい演出で墨龍の間につなげて") once the
+        // view is black, the hidden part (the head taken off to the right, 2.55..3.2) is skipped: the whole clock jumps
+        // 0.65 s at once while nothing can be seen. Then the dark is torn open by three claw slashes (the opening's own
+        // gesture) that widen until the black falls apart into the room; no blot closing, no flat-black hold
+        if (pre >= 1 && T >= 2.54 && T < 3.25 && !f.jump) { f.jump = 1; intro.t0 -= 3.25 - T; }
+        const TS = 3.3, u = Math.min(1, Math.max(0, (T - TS) / 0.95));
+        if (T < TS) {
+          dimEl.style.opacity = smooth(2.14, 2.22, T).toFixed(3);
+          if (pre < 1) {
+            const dg = Math.hypot(innerWidth, innerHeight), r0 = dg * 0.62 * pre;
+            const mk = 'radial-gradient(circle at 50% 52%, #000 ' + Math.max(0, r0 - dg * 0.05).toFixed(0) + 'px, transparent ' + (r0 + dg * 0.04).toFixed(0) + 'px)';
+            dimEl.style.webkitMaskImage = mk; dimEl.style.maskImage = mk;
+          } else if (dimEl.style.maskImage) { dimEl.style.webkitMaskImage = ''; dimEl.style.maskImage = ''; }
+        } else {
+          dimEl.style.opacity = 0;
+          tearOpen(T - TS, u);
+        }
+      } else if (ink) { const u = Math.min(1, Math.max(0, (T - 3.4) / 1.5)); dimEl.style.opacity = (smooth(2.8, 3.05, T) * (1 - (Math.pow(3.3, u) - 1) / 2.3)).toFixed(3); }
       // (reviewer 2026-12-10 #3, root cause: this line, not INTRO_K, made the 0.4 s drop to dark) the backlight dies away
       // over ~2 s, so no 0.3 s holds more than ~30% of the fall
       // (sho-proto, reviewer 2026-12-10 r5 C1) on the ink way the backlight comes up 0.45 s sooner, while the ink is still
@@ -3230,6 +4764,9 @@ async function boot() {
       const D = intro.ink ? 1.0 : 0;   // (5の7 追記) the ink way's room comes ~1 s later (after the swallow)
       const s = smooth(2.45 + D, 4.3 + D, T), e = 1 - (1 - s) * (1 - s) * (1 - s);   // pull back early so the coil reads
       cam.pos.lerpVectors(iCam, desiredPos, e); cam.tgt.lerpVectors(iTgt, desiredTgt, e);
+      // (w87) the ink dragon on paper is a black mass at the lens (no lit face to read as the old one had): the lens stands
+      // back while it breaks out and comes, and is where it was by the time the ink covers the view
+      if (intro.ink && PAPER.k >= 1 && INKM.on) cam.pos.addScaledVector(iF, -(window.__w87back ?? 7) * (1 - smooth(1.3, 2.85, T)));
       if (!reduce) {
         const amp = intro.ink
           ? 0.07 * Math.exp(-Math.pow((T - 1.0) / 0.06, 2)) + 0.03 * smooth(1.6, 2.9, T) * (1 - smooth(2.9, 3.1, T))   // (5の7 追記) a jolt as it breaks the paper, then a rising rumble as it comes
@@ -3390,7 +4927,7 @@ async function boot() {
         camera.getWorldDirection(_v); const az = Math.atan2(_v.x, -_v.z), el = Math.asin(Math.max(-1, Math.min(1, _v.y)));   // (w46) dead centre of the view
         FIN.moonDir.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
         // (w52) far enough that the whole body, laid in an S across the moon (~4.4 moon radii of path), fits in the frame
-        { const L = N * SEG, MRa = 0.052 * 5.2; FIN.roarD = L / (4.4 * Math.tan(MRa)); }
+        { const L = N * SEG * SEG_K, MRa = 0.052 * 5.2; FIN.roarD = L / (4.4 * Math.tan(MRa)); }
         FIN.rA.crossVectors(FIN.moonDir, new THREE.Vector3(0, 1, 0)).normalize(); FIN.rB.crossVectors(FIN.rA, FIN.moonDir);
       }
       U2.uFire.value = 0; U2.uFireK.value = 1.2 + 8 * (1 - Math.exp(-pop * 1.5));
@@ -3406,7 +4943,7 @@ async function boot() {
     U2.uClr.value = pw >= 0 ? 4.2 * (1 - Math.exp(-pw * 3)) : 0;   // (w33) the burst clears the clouds U2.uClrDir.value.copy(U2.uPunchDir.value);
     // the 3D billows round the ball's path
     if (!FIN.struck) { for (const p of FIN.puffs) p.m.visible = false; return; }
-    const fadeIn = smooth(FIN_LA, FIN_LA + 0.8, g), fireAmt = pop >= 0 ? 0 : 1.4;
+    const fadeIn = smooth(FIN_LA, FIN_LA + 0.8, g), fireAmt = pop >= 0 || PAPER.k >= 1 ? 0 : 1.4;   // (w87b, owner 2026-12-12) on paper the fire's light on the billows was the red-brown wash over the sheet during the charge (found by hiding scene objects one group at a time: check/scripts/w87b_cause.mjs): not lit there, they stay a pale ink wash
     for (const p of FIN.puffs) {
       const push = punchK * 2.4 * Math.exp(-p.d0 / 3) + blastK * (11 + p.d0 * 0.7), dd = p.d0 + push;
       p.m.position.set(FIN.b1.x + Math.cos(p.a) * dd, yD + p.y0 + punchK * 0.9 * Math.exp(-p.d0 / 3) + blastK * 2, FIN.b1.z + Math.sin(p.a) * dd);
@@ -3417,7 +4954,7 @@ async function boot() {
       p.m.quaternion.copy(camera.quaternion); p.m.rotateZ(p.r + t * 0.03);
       p.m.scale.setScalar(p.s * (1 + 0.6 * blastK));
       const li = fireAmt / (1 + p.m.position.distanceToSquared(FIN.ballP) * 0.05);
-      p.m.material.color.setRGB(0.07 + 1.0 * li, 0.066 + 0.42 * li, 0.075 + 0.13 * li);
+      const pb = PAPER.k >= 1 ? 0.4 : 1; /* (w87b) on paper the unlit billows were still a mid-grey wash over the sheet: a pale one */ p.m.material.color.setRGB(0.07 * pb + 1.0 * li, 0.066 * pb + 0.42 * li, 0.075 * pb + 0.13 * li);
     }
   }
   function finUpdate(dt, t) {
@@ -3430,25 +4967,58 @@ async function boot() {
       FIN.mAx.set(0, 0, -1).transformDirection(camera.matrixWorld);
       for (let i = 0; i < FIN.mN; i++) {
         const u0 = live ? (g - FIN.mT0[i]) / FIN.mDur[i] : -1;
-        if (u0 < 0 || u0 > 1.05) { FIN.mC.fill(0, i * 9, i * 9 + 9); continue; }
+        if (u0 < 0 || u0 > 1.05) { FIN.mC.fill(0, i * 54, i * 54 + 54); continue; }
         any = true;
-        const lamp = i < 1300, L = lamps[i & 3];
-        for (let s3 = 0; s3 < 3; s3++) {
-          const u = Math.min(1, Math.max(0, u0 - s3 * 0.035));
+        const lamp = i < FIN.mL, L = lamps[i & 3], K = FIN.mK, S = FIN.mS;
+        const fade = smooth(0, 0.12, u0) * (1 - smooth(0.9, 1.05, u0)) * (0.85 + 0.15 * Math.sin(t * 6 + i));
+        for (let k = 0; k < K; k++) {
+          const uk = u0 - k * 0.034, u = Math.min(1, Math.max(0, uk));
           if (lamp) _v.copy(L.world).add(_w.set(FIN.mO[i * 3], FIN.mO[i * 3 + 1], FIN.mO[i * 3 + 2])).sub(orb.p);
           else _v.set(FIN.mO[i * 3], FIN.mO[i * 3 + 1], FIN.mO[i * 3 + 2]).multiplyScalar(LY.sealSize);
           const r = Math.pow(1 - u, lamp ? 1.5 : 1.8);
           FIN.mq.setFromAxisAngle(FIN.mAx, FIN.mPh[i] * 0.15 + (lamp ? 5.5 : 7.5) * u * u);
           _v.applyQuaternion(FIN.mq).multiplyScalar(r);
           if (lamp) _v.y += Math.sin(Math.PI * u) * 1.6 * DS;
-          const o = i * 9 + s3 * 3;
-          FIN.mD[o] = orb.p.x + _v.x; FIN.mD[o + 1] = orb.p.y + _v.y; FIN.mD[o + 2] = orb.p.z + _v.z;
-          const hot = smooth(0.4, 1.0, u), a = smooth(0, 0.12, u0) * (1 - smooth(0.9, 1.05, u0)) * (s3 ? (s3 === 1 ? 0.55 : 0.28) : 1) * (0.75 + 0.25 * Math.sin(t * 30 + i));
+          S[k * 4] = orb.p.x + _v.x; S[k * 4 + 1] = orb.p.y + _v.y; S[k * 4 + 2] = orb.p.z + _v.z;
+          S[k * 4 + 3] = uk < 0 ? 0 : 1.5 * fade * Math.pow(1 - k / (K - 1), 1.6);   // bright head, the tail thins out
+        }
+        for (let j = 0; j < K - 1; j++) for (let e = 0; e < 2; e++) {
+          const k = j + e, o = i * 54 + j * 6 + e * 3, a = S[k * 4 + 3], hot = smooth(0.4, 1.0, Math.max(0, u0 - k * 0.034));
+          FIN.mD[o] = S[k * 4]; FIN.mD[o + 1] = S[k * 4 + 1]; FIN.mD[o + 2] = S[k * 4 + 2];
           FIN.mC[o] = a; FIN.mC[o + 1] = a * (0.35 + 0.55 * hot); FIN.mC[o + 2] = a * (0.12 + 0.6 * hot * hot);
         }
       }
       FIN.m.visible = any;
       FIN.m.geometry.attributes.position.needsUpdate = true; FIN.m.geometry.attributes.color.needsUpdate = true;
+    }
+    // (w87j) the four streams: lantern -> mouth along a swelling arc, laid flat to the lens
+    if (FIN.stN) {
+      camera.getWorldDirection(FIN.stD);
+      for (let i = 0; i < FIN.stN; i++) {
+        const S = FIN.st[i], L = lamps[i], u = live ? g - S.t0 : -1;
+        if (u < 0 || u > 2.3) { S.m.visible = false; continue; }
+        S.m.visible = true;
+        // the head whips to the mouth fast, the stream flows, then the tail is sucked in
+        const head = 1 - Math.pow(1 - Math.min(1, u / 0.42), 3), tail = u < 1.55 ? 0 : Math.pow(Math.min(1, (u - 1.55) / 0.55), 2);
+        S.u.uHead.value = head * 1.03; S.u.uTail.value = tail * 1.05; S.u.uFlow.value = u * 14 + i; S.u.uA.value = 1;
+        // the arc: up and out from the lantern, swinging round into the mouth
+        const A = FIN.stA.copy(L.world), B = orb.p, dist = A.distanceTo(B);
+        const C = FIN.stB.copy(A).lerp(B, 0.45); C.y += dist * 0.55;
+        _w.subVectors(B, A).cross(_UPV).normalize(); C.addScaledVector(_w, dist * 0.28 * (i & 1 ? 1 : -1));
+        const K = FIN.stK, P = S.pos, wob = Math.sin(t * 9 + i * 2) * 0.04 * dist * (1 - head);
+        for (let k = 0; k < K; k++) {
+          const s = k / (K - 1), a = (1 - s) * (1 - s), b = 2 * (1 - s) * s, c = s * s;
+          const x = a * A.x + b * C.x + c * B.x, y = a * A.y + b * C.y + c * B.y + wob * Math.sin(s * Math.PI), z = a * A.z + b * C.z + c * B.z;
+          // tangent of the curve, and the side that faces the lens
+          const tx = 2 * (1 - s) * (C.x - A.x) + 2 * s * (B.x - C.x), ty = 2 * (1 - s) * (C.y - A.y) + 2 * s * (B.y - C.y), tz = 2 * (1 - s) * (C.z - A.z) + 2 * s * (B.z - C.z);
+          FIN.stC.set(ty * FIN.stD.z - tz * FIN.stD.y, tz * FIN.stD.x - tx * FIN.stD.z, tx * FIN.stD.y - ty * FIN.stD.x).normalize();
+          // thick at the lantern, swelling mid-arc, thin into the mouth
+          const w = DS * (0.8 + 0.9 * Math.sin(Math.PI * Math.min(1, s * 1.3))) * (1 - 0.8 * s * s) * (1 + 0.3 * (1 - head));
+          P[k * 6] = x + FIN.stC.x * w; P[k * 6 + 1] = y + FIN.stC.y * w; P[k * 6 + 2] = z + FIN.stC.z * w;
+          P[k * 6 + 3] = x - FIN.stC.x * w; P[k * 6 + 4] = y - FIN.stC.y * w; P[k * 6 + 5] = z - FIN.stC.z * w;
+        }
+        S.m.geometry.attributes.position.needsUpdate = true;
+      }
     }
     // (w10) sound: the charge swell, and the held breath just before the burst
     if (live && g >= FIN_CH && !FIN.sndC) { FIN.sndC = true; sound.finCharge(FIN_LA - FIN_CH); }
@@ -3474,12 +5044,16 @@ async function boot() {
     if (live) {
       const wC = smooth(FIN_CH - 0.3, FIN_CH + 1.2, g) * (1 - smooth(FIN_BURST + 5.0, FIN_BURST + 6.0, g));   // (w50) held on the moon through the coil and the roar
       FIN.camW = wC; FIN.camZ = 0.72 + 0.53 * smooth(FIN_LA, FIN_BURST + 0.3, g);
-      const tp = g >= FIN_LA ? FIN.ballP : orb.p;
+      // (w87f, owner 2026-12-12: the launch had no presence, the lens ran off after the ball) head and ball share the frame
+      // for ~1 s after the launch, the lens swung to a three-quarter view and low, then it follows the ball up
+      const tp = g >= FIN_LA ? _tgB.copy(P[0]).lerp(FIN.ballP, 0.45 + 0.55 * smooth(FIN_LA + 0.7, FIN_LA + 1.6, g)) : orb.p;
+      FIN.side = reduce ? 0 : smooth(FIN_CH + 0.4, FIN_LA - 0.3, g) * (1 - smooth(FIN_LA + 1.2, FIN_BURST - 0.4, g));
       if (!FIN.camInit) { FIN.camT.copy(tp); FIN.camInit = true; } else FIN.camT.lerp(tp, 1 - Math.exp(-dt * (g >= FIN_LA ? 3.4 : 9)));
       FIN.low = reduce ? 0 : smooth(FIN_CH - 0.3, FIN_CH + 1.2, g) * (1 - smooth(FIN_BURST + 5.0, FIN_BURST + 6.0, g));
-    } else { FIN.camW = 0; FIN.camInit = false; FIN.low = 0; }
+    } else { FIN.camW = 0; FIN.camInit = false; FIN.low = 0; FIN.side = 0; }
     // (w9) the moment of the burst plays in slow motion (the whole world's clock slows, then snaps back)
     FIN.ts = live && !reduce ? 1 - 0.8 * smooth(FIN_BURST - 0.25, FIN_BURST - 0.02, g) * (1 - smooth(FIN_BURST + 0.3, FIN_BURST + 0.85, g)) : 1;
+    if (live && !reduce && FIN.hsEnd && performance.now() < FIN.hsEnd) FIN.ts = 0.05;   // (w87b) the hit-stop of the ink's impact
     // (w9) lens: a slow telephoto push through the charge, a wide kick at the burst
     FIN.kickF *= Math.exp(-dt * 2.2);
     {
@@ -3598,25 +5172,41 @@ async function boot() {
       const tn = U.uTime.value, R = FIN.roarD * Math.tan(0.052 * 5.2);
       if (live && !reduce && g >= FIN_BURST + 3.0 && g < FIN_BURST + 4.8 && tn - FIN.ringT > 0.5) {
         FIN.ringT = tn; const rg = FIN.rings.reduce((a, b) => (b.t0 < a.t0 ? b : a));
-        rg.t0 = tn; rg.p.subVectors(Pd[0], Pd[2]).normalize().multiplyScalar(0.35 * DS).add(Pd[0]);
+        // (w87j15, owner "叫ぶエフェクトもっと口からひろがってるようにして") born small at the open mouth (the point the orb is
+        // held at) and pushed out of it along the head's facing as it widens (was: already wide, a head-length ahead of the head)
+        rg.t0 = tn; jaw.updateMatrix(); rg.p.set(0, 0.05, 0.75).applyMatrix4(jaw.matrix);
+        rg.p.y = (rg.p.y - 0.02) * 0.5; rg.p.z = (rg.p.z + 0.86) * 0.5;
+        head.updateMatrixWorld(true); head.localToWorld(rg.p);
+        rg.d.set(0, 0, 1).transformDirection(head.matrixWorld);
       }
       for (const rg of FIN.rings) {
         const k = (tn - rg.t0) / 1.1;
         if (!(g >= 0 && k >= 0 && k < 1) || reduce) { rg.grp.visible = false; continue; }
-        const e = 1 - Math.pow(1 - k, 3), sc = R * (0.12 + 1.5 * e);
-        rg.grp.visible = true; rg.grp.position.copy(rg.p); rg.grp.quaternion.copy(camera.quaternion); rg.grp.scale.setScalar(sc);
+        const e = 1 - Math.pow(1 - k, 3), sc = R * (0.025 + 1.55 * e);
+        rg.grp.visible = true; rg.grp.position.copy(rg.p).addScaledVector(rg.d, R * 0.5 * e); rg.grp.quaternion.copy(camera.quaternion); rg.grp.scale.setScalar(sc);
         const a = smooth(0, 0.08, k) * (1 - k) * (1 - k);
         rg.mI.material.opacity = 0.6 * a; rg.mG.material.opacity = 0.9 * a;
       }
     }
-    if (live && !reduce) FIN.shake = Math.max(FIN.shake, 0.3 * smooth(FIN_CH, FIN_LA, g) * (1 - smooth(FIN_LA, FIN_LA + 0.3, g)));
+    // (w87j) the constant 0.3 shake through the charge is gone: at 47/61 rad/s it aliased into a buzz of the whole view
     FIN.rsh = live && !reduce ? smooth(FIN_BURST + 2.95, FIN_BURST + 3.15, g) * (1 - smooth(FIN_BURST + 3.4, FIN_BURST + 4.9, g)) : 0;   // (w52) the roar
+    // (w87b, owner 2026-12-12) the ink reaches the lens: a hit-stop (~0.085 s of real time at 1/20 speed, 3-5 frames), a hard
+    // shake, and the ink on the glass (drawn by the paper pass). Once a finale; none of it in reduced motion
+    if (live && !reduce && INKM.on && PAPER.k >= 1 && !FIN.hit && g >= FIN_BURST + ATK_HIT && g < FIN_BURST + ATK_HIT + 0.5) {
+      FIN.hit = true; FIN.hsEnd = performance.now() + 85; FIN.shake = Math.max(FIN.shake, 1.5); FIN.splT = U.uTime.value;
+    }
+    if (live && !reduce && INKM.on && PAPER.k >= 1 && !FIN.rel && g >= FIN_BURST + ATK_REL && g < FIN_BURST + ATK_REL + 0.5) {   // the release: the stream starts, and where it will strike is fixed
+      FIN.rel = true; FIN.relT = U.uTime.value;
+      if (!FIN.splC) FIN.splC = new THREE.Vector2();
+      _v.copy(Pd[0]).project(camera); FIN.splC.set(Math.min(0.7, Math.max(0.3, _v.x * 0.5 + 0.5)), Math.min(0.45, Math.max(0.3, _v.y * 0.5 + 0.5 - 0.3)));   // below the head: the face stays in view over the blot
+    }
+    if (!live) { FIN.splT = -1; FIN.relT = -1; }
     // (w8) the screen layers
     FIN.fl *= Math.exp(-dt * 7); FIN.glow *= Math.exp(-dt * 0.75);
     if (FIN.fxDark) {
       const dk = live && !reduce ? (0.6 * smooth(FIN_CH - 0.2, FIN_LA - 0.2, g) + 0.3 * smooth(FIN_BURST - FIN_IMP, FIN_BURST - 0.05, g)) * (1 - smooth(FIN_BURST - 0.02, FIN_BURST + 0.5, g)) + 0.75 * smooth(FIN_BURST, FIN_BURST + FIN_WO - 0.04, g) * (1 - smooth(FIN_BURST + FIN_WO - 0.01, FIN_BURST + FIN_WO + 0.01, g)) : 0;   // (w24) the dark beat before the second hit
       FIN.fxU.uDark.value = dk; FIN.fxU.uBar.value = live && !reduce ? 0.105 * smooth(FIN_CH - 1.2, FIN_CH + 0.3, g) * (1 - smooth(ASC_END - 1.8, ASC_END, g)) : 0; FIN.fxU.uFlash.value = FIN.fl; FIN.fxU.uGlow.value = live ? FIN.glow * 0.55 * (FIN.wo ? 1 - smooth(0.3, 0.5, g - FIN.woT) : 1) : 0;   // (w42) gone before the moon
-      FIN.fxU.uAsp.value = camera.aspect;
+      FIN.fxU.uAsp.value = camera.aspect; FIN.fxU.uPap.value = PAPER.k >= 1 ? 1 : 0;
       _v.copy(g >= FIN_LA ? FIN.ballP : orb.p).project(camera); FIN.fxU.uC.value.set(_v.x * 0.5 + 0.5, _v.y * 0.5 + 0.5);
       FIN.fxDark.visible = dk > 0.002 || FIN.fxU.uBar.value > 0.001; FIN.fxLit.visible = live && (FIN.fl > 0.003 || FIN.glow > 0.003);
       // (w24) the white-out: one flash, held ~1 s real, fading to the flame mass (not in reduced motion)
@@ -3628,7 +5218,7 @@ async function boot() {
       FIN.impU.uRg.value = rg; FIN.impU.uRp.value = Math.min(1, Math.max(0, wu) / 0.14); FIN.impU.uV.value = vk;
       const ep = wu >= 0 ? Math.min(1, Math.max(0, (wu - 0.8) / 0.35)) : 0, ek = 0;   // (w33) flame off
       FIN.impU.uE.value = 1 - Math.pow(1 - ep, 2.5); FIN.impU.uEk.value = ek; FIN.impU.uBr.value = 0; FIN.impU.uSp.value = wu >= 0 ? smooth(1.42, 2.0, wu) : 0; FIN.impU.uSpk.value = 0;   // (w29) ink flung out instead of chunks   // (w27) one flame burst, then black chunks   // (w26) the concentric full-screen burst as the white lifts
-      FIN.impU.uK.value = wk; FIN.impU.uT.value = Math.max(0, wu - 0.13); FIN.impW.visible = rg + wk + vk + ek + FIN.impU.uSpk.value > 0.002; FIN.impN.visible = false; FIN.negU.value = 0;
+      FIN.impU.uK.value = PAPER.k >= 1 ? 0 : wk; /* (w87b) on paper the white-out after the burst was read as a black wash over the sheet for ~0.3 s (same probe): the paper is white already */ FIN.impU.uT.value = Math.max(0, wu - 0.13); FIN.impW.visible = rg + wk + vk + ek + FIN.impU.uSpk.value > 0.002; FIN.impN.visible = false; FIN.negU.value = 0;
     }
     if (FIN.spN) {
       let any = false;
@@ -3752,6 +5342,7 @@ async function boot() {
   const headUp = new THREE.Vector3(0, 1, 0), F = new THREE.Vector3(), basis = new THREE.Matrix4();
   const tipV = new THREE.Vector3(), baseV = new THREE.Vector3();
   function dragonTarget(t, out) {
+    D.wander = false;
     const a = state.ascendT >= 0 ? t - state.ascendT : -1;
     if (a >= 0 && state.mode === 'room' && orb.grabT < 0) return out.copy(orb.p);   // (5の5) go for the orb
     const g = orb.grabT >= 0 ? t - orb.grabT : -1;
@@ -3779,23 +5370,42 @@ async function boot() {
         out.y += Math.cos(th) * S * 0.7 * sb;
         out.z += Math.sin(th) * rad * 0.5 * (1 - sb);
         if (!reduce) {
-          // the charge: it comes to hover under the moon, coils, crouches; then thrusts up as it fires
-          const hk = smooth(FIN_CH - 0.6, FIN_CH + 0.9, g) * (1 - smooth(FIN_BURST + 0.8, FIN_BURST + 2.6, g));
-          out.lerp(_tgB.set(LY.seal.x, LY.seal.y + S * 0.35, LY.seal.z - 0.4), hk * 0.85);
-          out.y += S * (-0.16 * smooth(FIN_LA - 1.4, FIN_LA - 0.1, g) + 0.42 * smooth(FIN_LA - 0.1, FIN_LA + 0.4, g)) * (1 - smooth(FIN_LA + 0.9, FIN_LA + 2.4, g));
+          // (w87i, owner 2026-12-13 "ためながら動いてるからきもくなるんかな、4つともしたら素早く行灯の上空に移動してとまってから集めて
+          // 打ったほうがええんちゃん") no charging on the move: as soon as it has the orb it rushes (~1 s, hard ease-out) to
+          // the sky over the lanterns under the moon and stops dead there, only breathing; the lanterns' fire is gathered
+          // into the mouth while it holds still; the shot is a recoil after the ball leaves, not a rise during the charge
+          const ru = Math.min(1, Math.max(0, (g - FIN_RUSH[0]) / (FIN_RUSH[1] - FIN_RUSH[0]))), rush = (1 - Math.pow(1 - ru, 3)) * (1 - smooth(FIN_BURST + 0.8, FIN_BURST + 2.6, g));
+          _tgB.set(LY.seal.x, LY.seal.y + S * 0.35, LY.seal.z - 0.4);
+          _tgB.y += S * 0.03 * Math.sin((g - FIN_RUSH[1]) * 1.9) * smooth(FIN_RUSH[1], FIN_RUSH[1] + 0.6, g);   // breathing
+          _tgB.y += S * 0.45 * smooth(FIN_LA, FIN_LA + 0.18, g) * (1 - smooth(FIN_LA + 0.5, FIN_LA + 1.6, g));   // the recoil of the shot
+          out.lerp(_tgB, rush);
         }
         // (w52, owner: no coil) it draws an S up across the full moon, rears back, then lunges at the lens and roars
         if (!reduce && FIN.roarD > 0) {
-          const rk = smooth(FIN_BURST + 0.3, FIN_BURST + 0.9, g) * (1 - smooth(FIN_BURST + 5.0, FIN_BURST + 5.9, g));
+          const rk = smooth(FIN_BURST + 0.3, FIN_BURST + 0.9, g) * (1 - smooth(FIN_BURST + 5.0, FIN_BURST + 6.6, g));   // (w78) a slower release
           if (rk > 0) {
             const D = FIN.roarD, R = D * Math.tan(0.052 * 5.2);
-            const u = smooth(FIN_BURST + 0.4, FIN_BURST + 2.6, g);
+            const u = smooth(FIN_BURST + 0.4, FIN_BURST + ATK_WU + 0.1, g);   // (w87b) the S is over before the wind-up (was + 2.6: the head was still sweeping sideways as it roared)
             let x = R * 1.15 * Math.sin(2 * Math.PI * u) * (1 - 0.3 * u), y = R * (-1.2 + 1.3 * u), z = 0;   // (w54) ends lower
             // (w53) no lunge: at the top the head rears up and hooks back over the neck, and roars in profile
-            const rear = smooth(FIN_BURST + 2.5, FIN_BURST + 3.0, g), hold = rear * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 5.3, g));
+            const rear = smooth(FIN_BURST + 2.3, FIN_BURST + 3.1, g), hold = rear * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 5.3, g));
             // (w54) the head shoots up and keeps climbing slowly while it roars, so it points at the sky
-            y += R * 0.75 * rear + R * 0.3 * smooth(FIN_BURST + 3.0, FIN_BURST + 5.3, g);   // (w55) no head shake: it read as a judder
-            _tgB.copy(camera.position).addScaledVector(FIN.moonDir, D + z).addScaledVector(FIN.rA, x).addScaledVector(FIN.rB, y);
+            // (w87, owner 2026-12-12: too high and too far) it comes down the lens's axis at the viewer instead, to under
+            // half the distance (the head over twice the size), a little below the moon's centre. It never backs off while it
+            // roars (a head that stops or retreats lets the neck pass in front of the face): it keeps creeping in to the end
+            // (w87b, owner 2026-12-12: "not a real attack") a wind-up, a short hold, a sharp release: it runs in, the head draws
+            // back and lifts (ATK_WU..), holds, then drives straight down the lens's axis in ~0.16 s (ATK_REL) and stays there
+            const wind = smooth(FIN_BURST + ATK_WU, FIN_BURST + ATK_WU + 0.5, g) * (1 - smooth(FIN_BURST + ATK_REL - 0.03, FIN_BURST + ATK_REL + 0.04, g));
+            const lk = Math.min(1, Math.max(0, (g - FIN_BURST - ATK_REL) / 0.13)), lun = 1 - (1 - lk) * (1 - lk);   // (w87c) a firm stop (was a cubic ease over 0.16 s)
+            // (the head never moves back along its own neck: the chain behind it would fold. It stops and lifts, the snout rears)
+            // (w87c, owner 2026-12-12: the head came at the lens until it read as going inside it) the lunge stops short and firm, then
+            // gives back a little (a recoil), and holds there: the ink carries the attack to the glass, not the body
+            // (was 0.27 + 0.26 * lun + a 0.05 creep: the head ended at 0.42 of the roar distance; now 0.62)
+            const near = 0.27 * smooth(FIN_BURST + 1.2, FIN_BURST + ATK_WU + 0.2, g) + 0.14 * lun - 0.03 * smooth(FIN_BURST + ATK_REL + 0.13, FIN_BURST + ATK_REL + 0.45, g);
+            z = -D * near * (1 - smooth(FIN_BURST + 5.0, FIN_BURST + 6.4, g));
+            y += R * 0.10 * smooth(FIN_BURST + ATK_WU, FIN_BURST + ATK_WU + 0.5, g);   // the lift stays through the release: coming down again the head would back into its own neck (a 96 deg fold at the first joint)   // up and back as it winds up; it ends a little above the moon's centre, clear of the lower band
+            if (false) y += R * 0.45 * rear + R * 0.1 * smooth(FIN_BURST + 3.0, FIN_BURST + 5.3, g);   // (w78) owner: the head and rings were cut off at the top   // (w55) no head shake: it read as a judder
+            _tgB.copy(cam.pos).addScaledVector(FIN.moonDir, D + z).addScaledVector(FIN.rA, x).addScaledVector(FIN.rB, y);   // (w87b) the lens without its shake: the head chased the shaking lens and folded its neck
             out.lerp(_tgB, rk);
           }
         }
@@ -3806,11 +5416,17 @@ async function boot() {
         const lv = smooth(ASC_END, ASC_END + ASC_OUT, g);
         if (lv > 0) { dragonTargetRoom(t, _tgB); out.lerp(_tgB, lv); }
         FIN.path = reduce ? 0 : ein * (1 - smooth(ASC_END + 0.4, ASC_END + ASC_OUT, g));
+        D.wander = false;   // (w80) the eases above call the room target; the finale keeps its own swirl
+        // (w87c, owner 2026-12-12) a floor under the head's distance to the lens through the whole finale, every frame: the body
+        // follows the head's own path, so nothing of it comes nearer (checked per vertex: check/scripts/w87c_probe.mjs).
+        // The shake moves the lens by at most 0.2; the floor is far above that and above the near plane (0.1)
+        { const dm = FIN.roarD > 0 ? 0.55 * FIN.roarD : 4 * DS, dx = out.distanceTo(cam.pos); if (dx < dm && dx > 1e-4) out.sub(cam.pos).multiplyScalar(dm / dx).add(cam.pos); }
         return out;
       }
     }
     return dragonTargetRoom(t, out);
   }
+  const _bl = new THREE.Vector3();
   const _tgB = new THREE.Vector3(), ASC_OUT = 2.2, ASC_END = 14.55;   // (墨龍 12) was 10.5
   function dragonTargetRoom(t, out) {
     if (state.mode === 'section') {
@@ -3828,8 +5444,9 @@ async function boot() {
     // a pointer resting on a lantern keeps it chosen (the dragon keeps circling) past the idle time
     if (state.mode === 'room' && ptr.has && (performance.now() - state.lastInput < 4500 || D.lock >= 0)) return pointerTarget(out);
     D.lock = -1; orbLamp = -1;
-    // idle wander
-    return out.set(Math.sin(t * 0.21) * LY.bx * 0.6, 4 + Math.sin(t * 0.33) * 1.8, -4 + Math.cos(t * 0.17) * 3);
+    // idle wander (w80, owner: the idle read as a heap) a wide, slow figure-8 swum at ~3-4 u/s so the body trails out in an S
+    D.wander = true;
+    return out.set(Math.sin(t * 0.42) * LY.bx * 0.7, 3.6 + Math.sin(t * 0.31) * 1.4, -4.5 + Math.sin(t * 0.84 + 0.7) * 3.2);
   }
 
   function updateDragon(dt, t) {
@@ -3840,29 +5457,46 @@ async function boot() {
       D.vel.subVectors(h, iPrev).divideScalar(dt);
     } else {
       dragonTarget(t, tgtOut);
-      const swirl = (state.mode === 'section' ? 0.3 : 0.9) * (D.lock >= 0 ? 0.08 : 1);
+      // (w87b, owner 2026-12-12: the roar "wriggled", the head wandered) from the S across the moon to the end of the roar
+      // the pose is held: no swirl on the target, the swim frozen and damped, the frame's up fixed to the view's up
+      { const gA = !reduce && FIN.roarD > 0 && orb.grabT >= 0 && state.ascendT >= 0 ? U.uTime.value - orb.grabT : -1;
+        FIN.pose = gA < 0 ? 0 : smooth(FIN_BURST + 0.4, FIN_BURST + 1.5, gA) * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 6.0, gA));
+        FIN.sdK = gA < 0 ? 0 : smooth(FIN_BURST + 0.4, FIN_BURST + 1.5, gA) * (1 - smooth(FIN_BURST + 7.0, FIN_BURST + 8.5, gA));
+        FIN.atk = gA < 0 ? 0 : smooth(FIN_BURST + ATK_WU - 0.3, FIN_BURST + ATK_WU, gA) * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 5.4, gA));
+        FIN.wind = gA < 0 ? 0 : smooth(FIN_BURST + ATK_WU, FIN_BURST + ATK_WU + 0.5, gA) * (1 - smooth(FIN_BURST + ATK_REL - 0.03, FIN_BURST + ATK_REL + 0.04, gA));
+        FIN.lun = gA < 0 ? 0 : smooth(FIN_BURST + ATK_REL, FIN_BURST + ATK_REL + 0.16, gA) * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 5.6, gA));
+        // (w87g, owner "はくとき首とかの動きおかしい"; measured: the soft steering and the turn limit put the head 0.8 s behind
+        // its mark, so it reared after the ball had gone) round the spit the head keeps to its marks, as in the attack
+        const gS = !reduce && orb.grabT >= 0 && state.ascendT >= 0 ? U.uTime.value - orb.grabT : -1;
+        FIN.spit = gS < 0 ? 0 : smooth(FIN_LA - 1.7, FIN_LA - 1.4, gS) * (1 - smooth(FIN_LA + 0.5, FIN_LA + 1.0, gS));
+        // (w87i, measured w87i_rush_probe: at its mark the head still ran 1.5-2.8 u/s, round the swirl and at the steering's
+        // floor speed) it hangs still from the end of the rush to the shot: no swirl, no floor speed
+        FIN.hold = gS < 0 ? 0 : smooth(FIN_RUSH[1] - 0.25, FIN_RUSH[1] + 0.3, gS) * (1 - smooth(FIN_LA - 0.05, FIN_LA + 0.2, gS)); }
+      const swirl = (state.mode === 'section' ? 0.3 : D.wander ? 0.2 : 0.9) * (D.lock >= 0 ? 0.08 : 1) * (1 - FIN.pose) * (1 - (FIN.hold || 0));   // (w80) small circles on the idle path knotted the body
       tgtOut.x += Math.cos(t * 1.3) * swirl; tgtOut.y += Math.sin(t * 1.9) * swirl * 0.5; tgtOut.z += Math.sin(t * 1.3) * swirl;
       desired.subVectors(tgtOut, h);
       const dist = desired.length();
       let maxS = state.ascendT >= 0 ? 17 : 15;
       if (D.dash > 0) { D.dash -= dt; maxS *= 1.3; }
-      desired.multiplyScalar(dist > 1e-4 ? Math.min(maxS, dist * 3.0 + 1.3) / dist : 0);
+      desired.multiplyScalar(dist > 1e-4 ? Math.min(maxS, dist * (3.0 + 3.0 * (FIN.hold || 0)) + 1.3 * (1 - (FIN.hold || 0))) / dist : 0);
       if (FIN.path > 0.001 && dt > 0) {
         if (FIN.tpOk) FIN.tv.subVectors(tgtOut, FIN.tp).divideScalar(dt); else FIN.tv.set(0, 0, 0);
         if (FIN.tv.length() > 22) FIN.tv.setLength(22);   // (w55) a jump of the target is not a speed
         FIN.tp.copy(tgtOut); FIN.tpOk = true;
-        _v.subVectors(tgtOut, h).multiplyScalar(2.2).add(FIN.tv);
+        _v.subVectors(tgtOut, h).multiplyScalar(2.2 + 4.5 * FIN.atk).add(FIN.tv);   // (w87b) the head keeps to its marks in the attack (the release is 0.16 s)
         desired.lerp(_v, FIN.path);
       } else FIN.tpOk = false;
       { // (w55) turn-rate limit: the flight may change direction by at most ~3 deg a frame (180 deg/s), speed is free
         const v0 = D.vel.length(); _q.copy(D.vel);
-        D.vel.lerp(desired, 1 - Math.exp(-dt * (D.dash > 0 ? 6 : 3.6)));
+        D.vel.lerp(desired, 1 - Math.exp(-dt * ((D.dash > 0 ? 6 : 3.6) + 28 * FIN.atk + 9 * FIN.spit + 5 * (FIN.hold || 0))));   // (gain 6.7, rate 31.6: overdamped, so the head does not overshoot the release and back into its neck)
         const v1 = D.vel.length();
         if (v0 > 0.5 && v1 > 0.5 && !reduce) {
-          const ca = Math.max(-1, Math.min(1, _q.dot(D.vel) / (v0 * v1))), ang = Math.acos(ca), mx = 3.2 * dt;
+          const ca = Math.max(-1, Math.min(1, _q.dot(D.vel) / (v0 * v1))), ang = Math.acos(ca), mx = 3.2 * dt * (1 + 30 * FIN.atk + 4 * FIN.spit);   // (w87b) the draw-back and the release reverse the head: no turn limit there
           if (ang > mx) { _q.multiplyScalar(1 / v0); D.vel.multiplyScalar(1 / v1); D.vel.lerp(_q, 1 - mx / ang).normalize().multiplyScalar(v1); }
         }
       }
+      // (w87b) in the attack the head never backs into its own neck (the chain behind it can only be pulled: pushed, it folds)
+      if (FIN.atk > 0) { _q.subVectors(P[0], P[1]); const l = _q.length(); if (l > 1e-6) { const c = D.vel.dot(_q) / l; if (c < 0) D.vel.addScaledVector(_q, -c * FIN.atk / l); } }
       h.addScaledVector(D.vel, dt);
       if (h.y < 0.45) { h.y = 0.45; D.vel.y = Math.abs(D.vel.y) * 0.3; }
     }
@@ -3871,24 +5505,48 @@ async function boot() {
     for (let i = 1; i < N; i++) {
       _v.subVectors(P[i], P[i - 1]);
       const l = _v.length() || 1;
-      P[i].copy(P[i - 1]).addScaledVector(_v, SEG / l);
+      P[i].copy(P[i - 1]).addScaledVector(_v, SEG * (1 - (1 - SEG_K) * shapeK) / l);
+      // (w87d, owner 2026-12-12: "the neck folds") in the finale pose the head draws back and snaps forward, and the chain
+      // behind it was pushed into one sharp fold (80-106 deg at a single joint). Each neck joint bends at most ~30 deg there
+      if (i >= 2 && i < 40 && (FIN.pose || 0) > 0 && !reduce) {
+        _q.subVectors(P[i - 1], P[i - 2]); const lq = _q.length();
+        if (lq > 1e-6) { _q.multiplyScalar(1 / lq); _v.subVectors(P[i], P[i - 1]); const lv = _v.length();
+          if (lv > 1e-6) { _v.multiplyScalar(1 / lv); const ca = Math.max(-1, Math.min(1, _q.dot(_v))), lim = Math.PI - (Math.PI - 0.52) * FIN.pose;
+            if (Math.acos(ca) > lim) { _w.copy(_v).addScaledVector(_q, -ca); if (_w.lengthSq() < 1e-8) { _w.set(-_q.z, 0, _q.x); if (_w.lengthSq() < 1e-8) _w.set(1, 0, 0); } _w.normalize();
+              P[i].copy(P[i - 1]).addScaledVector(_q, Math.cos(lim) * lv).addScaledVector(_w, Math.sin(lim) * lv); } } } }
       // the floor; after the opening, a tail still under the water surfaces quickly instead of popping up
       if (!intro.drive && P[i].y < 0.2) P[i].y = P[i].y < 0 ? Math.min(0.2, P[i].y + dt * 8) : 0.2;
     }
     // swimming undulation (display only)
     const sp = Math.min(D.speed / 12, 1);
-    D.phase += dt * (2.2 + D.speed * 0.25);
+    const poseK = FIN.pose || 0, atkK = FIN.atk || 0; let sdA = 1;
+    D.phase += dt * (2.2 + D.speed * 0.25) * (1 - 0.95 * poseK);   // (w87b) the swim stops: one held S, not a squirm
     for (let i = 0; i < N; i++) {
       _v.subVectors(P[Math.max(i - 1, 0)], P[Math.min(i + 1, N - 1)]);
       side.crossVectors(_v, worldUp);
       if (side.lengthSq() < 1e-6) side.set(1, 0, 0); else side.normalize();
-      const amp = DS * (0.05 + 0.17 * (i / N)) * (1 - 0.55 * sp);
+      // (w87b) in the attack the body hangs under the head, close to the world's up: the cross product above flipped from
+      // frame to frame and threw the S from side to side. There the side is the view's right, squared to the body
+      // (each joint carries its own side over from the frame before, squared to the body: no flip in time, and along the body as it was)
+      { const sd = (D.sd || (D.sd = Array.from({ length: N }, () => new THREE.Vector3(1, 0, 0))))[i];
+        // (outside the attack too, while the finale's pose lasts, wherever the body stands near the vertical; where the two sides
+        // disagree the S shrinks through nought and grows again on the other side, it does not jump)
+        sdA = 1;
+        if (atkK > 0 || FIN.sdK > 0) { _v.normalize(); const wS = Math.max(smooth(0, 0.25, atkK), (FIN.sdK || 0) * smooth(0.75, 0.93, Math.abs(_v.y)));
+          _q.copy(sd).addScaledVector(_v, -sd.dot(_v));
+          if (wS > 0 && _q.lengthSq() > 1e-4) { side.lerp(_q.normalize(), wS); const sl = side.length(); if (sl > 1e-3) { side.multiplyScalar(1 / sl); sdA = Math.min(1, sl * 1.4); } else { side.copy(_q); sdA = 0; } } }
+        sd.copy(side); }
+      const amp = DS * (0.05 + 0.17 * (i / N)) * (1 - 0.55 * sp) * (1 - 0.75 * poseK) * sdA;
       Pd[i].copy(P[i]).addScaledVector(side, Math.sin(D.phase - i * 0.32) * amp).addScaledVector(worldUp, Math.cos(D.phase * 0.7 - i * 0.21) * amp * 0.4);
-      { const ub = i / (N - 1), big = DS * 0.900 * shapeK * smooth(0.18, 0.42, ub) * (1 - 0.45 * smooth(0.7, 1, ub)) * (1 - 0.4 * sp), ph = D.phase * 0.22 - ub * 8.4823;   // (墨龍 16 w70) the long S
+      { const ub = i / (N - 1), big = DS * 0.900 * shapeK * smooth(0.18, 0.42, ub) * (1 - 0.45 * smooth(0.7, 1, ub)) * (1 - 0.4 * sp * (1 - atkK)) * (1 + 0.3 * (FIN.wind || 0) - 0.35 * (FIN.lun || 0)) * sdA, ph = D.phase * 0.22 - ub * 8.4823;   // (墨龍 16 w70) the long S
         Pd[i].addScaledVector(side, Math.sin(ph) * big).addScaledVector(worldUp, Math.cos(ph * 0.8 + 1.0) * big * 0.45); }
     }
     // up vector leans into turns a little
-    headUp.copy(worldUp).addScaledVector(side, Math.sin(D.phase * 0.5) * 0.15).normalize();
+    headUp.copy(worldUp).addScaledVector(side, Math.sin(D.phase * 0.5) * 0.15 * (1 - poseK)).normalize();
+    // (w87b) no roll, no twist: the frame's up is the view's up while it crosses the moon; in the attack the neck rises under
+    // the head toward that up, where it would give the frame no hold (the head rolled -33..+41 deg), so the back turns away
+    // from the viewer there (a reared neck: belly to the lens, head bent forward onto it)
+    if (poseK > 0) headUp.lerp(_v.copy(FIN.rB).addScaledVector(FIN.moonDir, 2.5 * atkK).normalize(), poseK).normalize();
     body.relief = 0.05 * INTRO_K.value;
     shapeK += ((intro.state === 'playing' && intro.kind === 'full' || !bodyNewReady ? 0 : 1) - shapeK) * Math.min(1, dt * 1.5);
     for (let i = 0; i < N; i++) body.r[i] = bodyR0[i] + (bodyR1[i] - bodyR0[i]) * shapeK;
@@ -3915,17 +5573,72 @@ async function boot() {
       const w = smooth(1.22, 1.34, intro.T) * (1 - smooth(1.46, 1.56, intro.T));   // three-quarter view, eased off before the lens
       if (w > 0) F.lerp(_v.subVectors(camera.position, Pd[0]).normalize(), w * 0.65).normalize();
     }
-    if (!reduce && FIN.roarD > 0 && orb.grabT >= 0 && state.ascendT >= 0) {   // (w54) the roar: head to the sky
-      const gR = U.uTime.value - orb.grabT, w = smooth(FIN_BURST + 2.6, FIN_BURST + 3.0, gR) * (1 - smooth(FIN_BURST + 5.0, FIN_BURST + 5.5, gR));
-      if (w > 0) F.lerp(_v.copy(FIN.rB).multiplyScalar(0.9).addScaledVector(FIN.moonDir, -0.38).addScaledVector(FIN.rA, 0.12).normalize(), w).normalize();
+    // (w87f, owner 2026-12-12: at the launch the head hung upside down) it rears: the snout turns to the sky as it spits the ball
+    if (!reduce && orb.grabT >= 0 && state.ascendT >= 0) {
+      // (measured: the snout leaned at the lens, fz 0.8, and from below it read as looking down; 1.3 s on it dived, fy -0.97)
+      // up and across the view, so the profile shows against the sky, held until the lens has gone up after the ball
+      const gL = U.uTime.value - orb.grabT, wL = smooth(FIN_LA - 0.45, FIN_LA - 0.05, gL) * (1 - smooth(FIN_LA + 1.6, FIN_LA + 2.3, gL));   // (w87i) the lift is part of the shot, not the charge   // (w87g2) a slow lift of the snout, under the turn cap
+      // (w87g, measured: the side was picked again every frame from the turning head, so it flipped and the head whipped
+      // round, fx +0.82 to -0.75 in 0.8 s) the side is chosen once, when the turn starts, and kept
+      if (wL > 0) { _w.subVectors(camera.position, Pd[0]).cross(worldUp).normalize();
+        if (!FIN.lsS) FIN.lsS = _w.dot(F) < 0 ? -1 : 1;
+        _w.multiplyScalar(FIN.lsS);
+        F.lerp(_v.copy(worldUp).addScaledVector(_w, 0.6).normalize(), 0.9 * wL).normalize(); }
+      else FIN.lsS = 0;
     }
+    if (!reduce && FIN.roarD > 0 && orb.grabT >= 0 && state.ascendT >= 0) {   // (w54) the roar: head to the sky
+      const gR = U.uTime.value - orb.grabT, w = smooth(FIN_BURST + 2.3, FIN_BURST + 3.1, gR) * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 6.6, gR));   // (w78) longer turns in and out
+      // (w87b, owner 2026-12-12) head-on, dead on the lens (w87: 16 deg off to the side and 8 deg up). In the wind-up the
+      // snout lifts (the head rears), at the release it snaps onto the lens
+      const wF = Math.max(w, FIN.atk || 0);
+      if (wF > 0) F.lerp(_v.subVectors(cam.pos, Pd[0]).normalize().addScaledVector(FIN.rB, ATK_AIM + 0.42 * (FIN.wind || 0)).normalize(), wF).normalize();
+      // (w87) the roar itself: the model's mouth does not open, so the roar is ink thrown out of the muzzle at the viewer
+      // (w87b, owner: "scattered flecks", not an attack) one thick gout: heavy dark puffs in a narrow cone, fast enough to
+      // reach the lens in ~0.17 s, aimed just under it so the eyes stay in view over the stream; thinner after the first hit
+      if (INKM.on && AUR.pts && gR > FIN_BURST + ATK_REL && gR < FIN_BURST + 4.7 && dt > 0) {
+        const hv = 1 - 0.55 * smooth(FIN_BURST + ATK_REL + 0.45, FIN_BURST + ATK_REL + 0.9, gR);
+        FIN.blA = (FIN.blA || 0) + dt * (small ? 130 : 300) * hv * (1 - smooth(FIN_BURST + 4.1, FIN_BURST + 4.7, gR));
+        const hs = DS, mx = Pd[0].x + F.x * 0.55 * hs, my = Pd[0].y + F.y * 0.55 * hs - 0.12 * hs, mz = Pd[0].z + F.z * 0.55 * hs;
+        _w.copy(cam.pos).addScaledVector(FIN.rB, -0.11 * cam.pos.distanceTo(Pd[0])); _w.x -= mx; _w.y -= my; _w.z -= mz;
+        const dc = _w.length() || 1, sp0 = dc * 6.6; _w.multiplyScalar(1 / dc);
+        while (FIN.blA >= 1) {
+          FIN.blA -= 1; rndUnit(_bl); const core = Math.random() < 0.72, cn = core ? 0.07 : 0.24, sp = sp0 * (0.75 + 0.5 * Math.random()), ad = Math.random() * dt * sp * 0.15;
+          const vx = _w.x + _bl.x * cn, vy = _w.y + _bl.y * cn, vz = _w.z + _bl.z * cn;
+          auraSpawn(t, mx + _bl.x * 0.06 * hs + vx * ad, my + _bl.y * 0.06 * hs + vy * ad, mz + _bl.z * 0.06 * hs + vz * ad, vx * sp, vy * sp, vz * sp,
+            (core ? 0.26 + Math.random() * 0.26 : 0.05 + Math.random() * 0.09) * hs, core ? 0.2 + Math.random() * 0.12 : 0.3 + Math.random() * 0.4, 1);
+        }
+      }
+    }
+    if (!reduce && orb.grabT >= 0 && state.ascendT >= 0) {   // (w78) owner: in the charge the head swung down and round at the lens; it keeps its snout raised to the sky it fires into
+      // (w87i) from the end of the rush: it hangs still there, so the facing can no longer come from its motion; the heading
+      // it arrived with is kept (taken once) and the snout raised, held through the gather and the shot
+      const gC = U.uTime.value - orb.grabT, w = smooth(FIN_RUSH[1] - 0.35, FIN_RUSH[1] + 0.3, gC) * (1 - smooth(FIN_LA + 0.4, FIN_LA + 1.2, gC));
+      if (w > 0) {
+        if (!FIN.chH) { _v.set(F.x, 0, F.z); const hl = _v.length(); FIN.chH = hl > 1e-3 ? _v.multiplyScalar(1 / hl).clone() : new THREE.Vector3(0, 0, 1); }
+        _v.copy(FIN.chH).addScaledVector(worldUp, 0.7).normalize(); F.lerp(_v, w).normalize();
+      }
+    }
+    // (w87g2, owner "がたがた変なかくかくした動き"; cause probe w87g_jerk_probe: in the charge and the spit the wanted facing
+    // jumps, and the cap below turned the head at its full rate from one frame to the next, a robotic whip) in the finale
+    // the facing follows on a critically damped spring, so a turn eases in and out; not in the attack (its snap is wanted)
+    if (!intro.drive && !reduce && FIN.hFok && dt > 0 && dt < 0.1 && orb.grabT >= 0 && state.ascendT >= 0) {
+      const sw = 1 - (FIN.atk || 0);
+      if (!FIN.hW) FIN.hW = new THREE.Vector3();
+      if (sw > 0) { const K = 70, C = 2 * Math.sqrt(K);
+        _v.subVectors(F, FIN.hF).multiplyScalar(K).addScaledVector(FIN.hW, -C);
+        FIN.hW.addScaledVector(_v, dt);
+        _v.copy(FIN.hF).addScaledVector(FIN.hW, dt).normalize();
+        F.lerp(_v, sw).normalize(); }
+      else FIN.hW.set(0, 0, 0);
+    } else if (FIN.hW) FIN.hW.set(0, 0, 0);
     if (!intro.drive && !reduce && FIN.hFok && dt > 0 && dt < 0.1) {   // (w55) the head's facing turns at most ~5 deg a frame
       const ang = Math.acos(Math.max(-1, Math.min(1, FIN.hF.dot(F)))), mx = 5.0 * dt;
       if (ang > mx) { _v.copy(F); F.copy(FIN.hF).lerp(_v, mx / ang).normalize(); }
     }
     if (!FIN.hF) FIN.hF = new THREE.Vector3();
     FIN.hF.copy(F); FIN.hFok = !intro.drive;
-    const yb = _w.copy(body.N[0]); const xb = _q.crossVectors(yb, F).normalize(); yb.crossVectors(F, xb).normalize();
+    const yb = _w.copy(body.N[0]); if (FIN.atk > 0 && FIN.rB) yb.lerp(FIN.rB, FIN.atk);   // (w87b) the head itself stays upright in the view
+    const xb = _q.crossVectors(yb, F).normalize(); yb.crossVectors(F, xb).normalize();
     basis.makeBasis(xb, yb, F);
     head.quaternion.setFromRotationMatrix(basis);
     head.position.copy(Pd[0]).addScaledVector(F, 0.1 * DS);
@@ -3933,10 +5646,13 @@ async function boot() {
     // mouth outgrows the frame before the lens goes in; lifted by the swell so the mouth (about 0.1 below the skull)
     // stays on the axis; back to size in the dark
     const swell = intro.ink && intro.state === 'playing' && intro.kind === 'full' ? 0.9 * smooth(2.3, 3.0, intro.T) * (1 - smooth(3.2, 3.4, intro.T)) : 0;
-    { const v = HS * (1 + swell) * (1 + H10.cfg.headK * shapeK); head.scale.set(v * HEAD_X, v * HEAD_Y, v * HEAD_Z); }
+    { const v = HS * (1 + swell) * (1 + H10.cfg.headK * shapeK);
+      // (w81) owner: "the face looks like a dog". In the room only: a longer, narrower head (the reference model's ~1.2x neck width)
+      const hx = HEAD_X * (1 - 0.14 * shapeK), hy = HEAD_Y * (1 - 0.06 * shapeK), hz = HEAD_Z * (1 + 0.24 * shapeK);
+      head.scale.set(v * hx, v * hy, v * hz); crown.scale.set(1 / hx, 1 / hy, 1 / hz); }
     {   // (墨龍 10) head silhouette: identity at shapeK = 0, so the opening is untouched
       const k = shapeK, C = H10.cfg;
-      for (const g of H10.glows) { g.material.opacity = 0.3 + (C.glowOp - 0.3) * k; g.scale.setScalar(0.15 + (C.glowS - 0.15) * k); }
+      for (const g of H10.glows) { g.material.opacity = 0.3 + (C.glowOp - 0.3) * k + 0.3 * k; g.scale.setScalar(0.15 + (C.glowS - 0.15) * k + 0.1 * k); g.material.color.setHex(0x2a9cff).lerp(AUR.red, k); }   // (w81 round 3) red glow in the room
       const hs = 1 + (C.hornS - 1) * k;
       // antlers root near (±0.1, 0.2, 0): scale about that point so they grow out of the same spot
       for (const m of H10.horns) { m.scale.setScalar(hs); m.position.set(0, 0.2 * (1 - hs), 0); }
@@ -3945,7 +5661,7 @@ async function boot() {
       for (const m of H10.tufts) { m.scale.set(1 + (ms - 1) * 0.8, ms, ms); m.position.set(0, 0.1 * (1 - ms), -0.15 * (1 - ms)); }
       // crown tufts only get their own ink (same shader source, so the same program; the back mane keeps maneMat's)
       if (C.maneCol && k > 0) {
-        if (!H10.mm) { H10.mm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: maneMat.vertexShader, fragmentShader: maneMat.fragmentShader.replace('gl_FragColor = vec4(applyFog(uInk * (1.0 - 0.7 * uIntroK), vDist), a);', 'vec3 hc = uInk * (0.12 + 0.88 * smoothstep(0.05, 0.65, vUv.x)) * (0.35 + 0.65 * h1(hair + 9.0)) * (0.6 + 0.4 * smoothstep(0.5, 0.1, abs(f - 0.5))); gl_FragColor = vec4(applyFog(hc * (1.0 - 0.7 * uIntroK), vDist), a);'),
+        if (!H10.mm) { H10.mm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: maneMat.vertexShader, fragmentShader: maneMat.fragmentShader.replace('gl_FragColor = vec4(applyFog(uInk * (1.0 - 0.7 * uIntroK), vDist), a);', 'float sb = h1(hair * 7.0 + floor(f * 5.0) + 31.0), sk = smoothstep(0.25, 0.9, vUv.x) * step(0.45, sb) * (0.5 + 0.5 * sin(vUv.x * (30.0 + 40.0 * sb) + sb * 40.0)); float st = h1(hair + 9.0); vec3 sc = mix(vec3(0.015, 0.014, 0.016), vec3(0.5, 0.47, 0.42) * (0.45 + 0.55 * st), step(0.66, st) * smoothstep(0.0, 0.3, vUv.x)); sc *= 0.55 + 0.45 * smoothstep(0.1, 0.5, abs(f - 0.5) + 0.25 * sb); vec3 hc = sc; a *= 1.0 - 0.75 * sk; gl_FragColor = vec4(applyFog(hc * (1.0 - 0.7 * uIntroK), vDist), a);'),
           uniforms: Object.assign({}, maneMat.uniforms, { uInk: { value: new THREE.Color() } }) }); for (const m of H10.tufts) m.material = H10.mm; }
         H10.mm.uniforms.uInk.value.copy(maneMat.uniforms.uInk.value).lerp(new THREE.Color().setRGB(...C.maneCol), k);
       }
@@ -3956,9 +5672,9 @@ async function boot() {
       ? (intro.ink ? (0.4 * smooth(0.85, 1.05, intro.T) + 0.08 * smooth(1.2, 2.8, intro.T) + 0.06 * smooth(2.5, 2.95, intro.T)) * (1 - smooth(3.2, 3.6, intro.T))   // (5の7 追記) opens as it bursts through, gapes wider as it swallows
         : 0.42 * smooth(0.95, 1.2, intro.T) * (1 - smooth(2.3, 2.9, intro.T))) : 0)   // roars through the opening
       + (gj >= 0 ? 0.35 * smooth(2.0, 2.5, gj) * (1 - smooth(FIN_CH - 0.3, FIN_CH + 0.3, gj))
-        + (0.12 + 0.03 * Math.sin(gj * 47)) * smooth(FIN_CH - 0.3, FIN_CH + 0.3, gj) * (1 - smooth(FIN_LA - 0.15, FIN_LA - 0.05, gj))
+        + (0.13 - 0.04 * smooth(FIN_CH, FIN_LA - 0.2, gj)) * smooth(FIN_CH - 0.3, FIN_CH + 0.3, gj) * (1 - smooth(FIN_LA - 0.15, FIN_LA - 0.05, gj))   // (w78) owner: the 7.5 Hz chatter was creepy; a slow clench
         + 0.78 * smooth(FIN_LA - 0.12, FIN_LA + 0.03, gj) * (1 - smooth(FIN_LA + 0.9, FIN_LA + 1.7, gj))
-        + (0.9 + 0.04 * Math.sin(gj * 31)) * smooth(FIN_BURST + 2.95, FIN_BURST + 3.15, gj) * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 5.3, gj)) : 0);   // (w47) the roar at the moon   // (墨龍 12) gather, clench, fire
+        + (0.88 + 0.08 * smooth(FIN_BURST + 3.1, FIN_BURST + 4.6, gj)) * smooth(FIN_BURST + 2.85, FIN_BURST + 3.15, gj) * (1 - smooth(FIN_BURST + 4.8, FIN_BURST + 5.4, gj)) : 0);   // (w78) owner: smoother roar, no jaw flutter   // (w47) the roar at the moon   // (墨龍 12) gather, clench, fire
     if (window.__labJaw != null) jaw.rotation.x = window.__labJaw;   // (頭と口 ⓪, test only) the workbench sets the jaw
     sacUpdate();   // (頭と口 ②) the sac's floor follows the jaw
     head.updateMatrixWorld(true); HEAD_INV.value.copy(head.matrixWorld).invert();
@@ -3995,29 +5711,34 @@ async function boot() {
     // legs: hidden until the ink covers the lens in the opening (folded legs read as flaps at the waterline and as lumps
     // at the lens)
     const legsOn = !(intro.state === 'playing' && intro.kind === 'full' && intro.T < 2.75);
-    legs.forEach((lg) => { lg.st.mesh.visible = legsOn; lg.claws.forEach((c) => { c.mesh.visible = legsOn; }); if (lg.tf9) lg.tf9.forEach((tf) => { tf.rb.mesh.visible = legsOn && shapeK > 0; }); });
+    legs.forEach((lg) => { const old = legsOn && !(shapeK > 0); lg.on = legsOn; lg.st.mesh.visible = old; lg.claws.forEach((c) => { c.mesh.visible = old; }); if (lg.loft) lg.loft.mesh.visible = legsOn && shapeK > 0; if (lg.tf9) lg.tf9.forEach((tf) => { tf.rb.mesh.visible = legsOn && shapeK > 0; }); });
     // (墨龍 5) back mane
     {
       maneLift += (Math.min(1, Math.max(0, (D.speed - 2) / 10)) - maneLift) * Math.min(1, dt * 4);
       manePh += dt * (3.1 + 6 * maneLift);
       const lift = maneLift;
+      backManeMat.uniforms.uRoomK.value = shapeK;   // (w80) owner: body hair in the face mane's ink (room only)
       for (const m of backMane) {
-        if (!m.rb.mesh.parent) dragon.add(m.rb.mesh);
+        if (!m.rb.mesh.parent) { dragon.add(m.rb.mesh); m.x.forEach((x) => dragon.add(x.rb.mesh)); }
         m.rb.mesh.visible = legsOn;
+        m.x.forEach((x) => { x.rb.mesh.visible = legsOn && shapeK > 0.001; });
         if (!legsOn) continue;
         const fi = m.u * (N - 1), i = Math.min(N - 2, Math.floor(fi));
         const Ti = body.T[i], Ni = body.N[i], Bi = body.B[i], r = body.r[i];
-        _mc.copy(Pd[i]).lerp(Pd[i + 1], fi - i).addScaledVector(Ni, r * 0.62).addScaledVector(Bi, m.s * r * (0.4 + 0.2 * m.off));
-        const MK = 7;
+        _mc.copy(Pd[i]).lerp(Pd[i + 1], fi - i).addScaledVector(Ni, r * 0.62).addScaledVector(Bi, m.s * r * (0.4 + 0.2 * m.off) * (1 - 0.55 * shapeK));
+        const MK = 7, Lr = m.tail ? m.env * shapeK : m.len + (m.env - m.len) * shapeK, gK = m.len > 0 ? Lr / m.len : Lr, wK = 1 + MANE_W * shapeK;   // (w80) room: one continuous mane
+        if (Lr <= 0.001) { m.rb.mesh.visible = false; m.x.forEach((x) => { x.rb.mesh.visible = false; }); continue; }
         for (let k = 0; k < MK; k++) {
-          const v = k / (MK - 1), L = m.len * v;
-          const wav = (rmq.matches ? 0 : Math.sin(manePh - v * 4.0 + m.seed)) * (0.2 + 0.35 * lift) * v;
-          _md.copy(Ti).multiplyScalar(0.55 + 0.9 * v + 0.4 * lift).addScaledVector(Ni, 0.25 + 0.6 * Math.pow(1 - v, 0.8) - 0.15 * lift).addScaledVector(Bi, m.s * (0.45 + 0.2 * v + 0.25 * m.off) + wav).normalize();
+          const v = k / (MK - 1), L = Lr * v;
+          const wav = (rmq.matches ? 0 : Math.sin(manePh - v * 4.0 + m.seed + (m.u * 9 - m.seed) * shapeK)) * (0.2 + 0.35 * lift) * v;
+          _md.copy(Ti).multiplyScalar(0.55 + 0.9 * v + 0.4 * lift + 0.7 * shapeK).addScaledVector(Ni, (0.25 + 0.6 * Math.pow(1 - v, 0.8) - 0.15 * lift) * (1 - 0.2 * shapeK)).addScaledVector(Bi, m.s * (0.45 + 0.2 * v + 0.25 * m.off) * (1 - 0.3 * shapeK) + wav).normalize();
           _mq0.copy(_mc).addScaledVector(_md, L).addScaledVector(Ni, wav * 0.12 * DS);
-          _mw.crossVectors(_md, Bi).normalize().multiplyScalar(m.w * (0.5 + 0.7 * Math.sin(Math.PI * Math.min(1, v * 1.4 + 0.1))));   // (reviewer 5-3) width across Bi: Ni is nearly along the lock at the root
+          _mw.crossVectors(_md, Bi).normalize().multiplyScalar(m.w * wK * (0.5 + 0.7 * Math.sin(Math.PI * Math.min(1, v * 1.4 + 0.1))));   // (reviewer 5-3) width across Bi: Ni is nearly along the lock at the root
+          if (shapeK > 0.001) for (const x of m.x) { _mx.copy(_mw).applyAxisAngle(_md, x.tw).multiplyScalar(0.85 * shapeK); x.rb.set(k, _mq1.copy(_mq0).sub(_mx), _mx.add(_mq0), Ni); }
           m.rb.set(k, _mq1.copy(_mq0).sub(_mw), _mw.add(_mq0), Ni);
         }
         m.rb.done();
+        if (shapeK > 0.001) m.x.forEach((x) => x.rb.done());
       }
     }
     const gemLeg = legs.find((l) => l.front && l.side > 0) || legs[0];
@@ -4026,10 +5747,6 @@ async function boot() {
       const i = lg.i, r = body.r[i], Ti = body.T[i], Ni = body.N[i], Bi = body.B[i], s = lg.side;
       const sw = Math.sin(D.phase * 0.9 + (lg.front ? 0 : Math.PI) + (s > 0 ? 0 : Math.PI / 2));
       const p = lg.pts;
-      // (墨龍 7) room only: thicker and about 1.35x longer limbs, bigger claws (the full opening keeps shapeK 0)
-      for (let k = 0; k < LEG_N; k++) lg.st.r[k] = lg.r0[k] + (lg.r1[k] - lg.r0[k]) * shapeK;
-      lg.claws.forEach((c) => { for (let k = 0; k < c.r.length; k++) c.r[k] = lg.c0[k] + (lg.c1[k] - lg.c0[k]) * shapeK; });
-      l9Mat(lg);
       const LD = DS * (1 + 0.35 * shapeK);
       // fast flight (and the whole opening) folds the legs back flat against the belly so they never read as stubs
       // (墨龍 4) in flight the limbs only sweep back (half tuck) so they stay visible; fully folded only in the opening
@@ -4048,7 +5765,8 @@ async function boot() {
         d[k].set(0, 0, 0).addScaledVector(p0, -0.5 * u3 + u2 - 0.5 * u).addScaledVector(p1, 1.5 * u3 - 2.5 * u2 + 1)
           .addScaledVector(p2, -1.5 * u3 + 2 * u2 + 0.5 * u).addScaledVector(p3, 0.5 * u3 - 0.5 * u2);
       }
-      if (shapeK > 0) l9Pose(lg, li, r, Ti, Ni, Bi, s, sw, tk);
+      // (w81 rebuild) the room draws the Loft limb on the same joints; 7's strands below are the opening's only
+      if (shapeK > 0) { l9Pose(lg, li, r, Ti, Ni, Bi, s, sw, tk, lg === gemLeg && !!FIN.gem); return; }
       lg.st.update(d, Ni);
       lg.claws.forEach((c, k) => {
         const a = lg.cp || (lg.cp = Array.from({ length: 6 }, () => new THREE.Vector3()));
@@ -4060,23 +5778,12 @@ async function boot() {
         a[3].copy(a[2]).addScaledVector(Ti, 0.08 * fw * fk * LD).addScaledVector(Ni, -0.05 * LD);
         a[4].copy(a[3]).addScaledVector(Ti, 0.025 * fw * fk * LD).addScaledVector(Ni, -0.07 * LD);
         a[5].copy(a[4]).addScaledVector(Ti, -0.015 * fw * fk * LD).addScaledVector(Ni, -0.04 * LD);
-        if (shapeK > 0) l9Talon(lg, k, a);
-        if (lg === gemLeg && FIN.gem && shapeK > 0) {
-          // (w15) wrap this hand round the pearl: palm on top, talons along the sphere to past its equator
-          const R = DS * 0.3;
-          if (k === 0) FIN.gemC.copy(p[3]).addScaledVector(Ni, -R * 1.02).addScaledVector(Ti, 0.04 * LD * fw);
-          const ang = thumb ? Math.PI : (k - 1) * 0.8;
-          FIN.gh.copy(Ti).multiplyScalar(Math.cos(ang)).addScaledVector(Bi, Math.sin(ang) * s).normalize();
-          const PH = [0, 0.4, 0.85, 1.3, 1.72, 2.08], RR = [1.04, 1.1, 1.1, 1.08, 1.05, 0.99];
-          for (let m = 0; m < 6; m++) {
-            FIN.gq.copy(FIN.gemC).addScaledVector(Ni, Math.cos(PH[m]) * R * RR[m]).addScaledVector(FIN.gh, Math.sin(PH[m]) * R * RR[m]);
-            a[m].lerp(FIN.gq, shapeK);
-          }
-        }
         c.update(a, Ni);
       });
       void li;
     });
+    inkModelStep(dt, t);
+    if (INKM.on && INKM.handW.length) FIN.gemC.copy(INKM.handW[0]);   // (w82) the pearl sits in the model's front hand
     if (FIN.gem) {
       FIN.gem.visible = legsOn && shapeK > 0.5 && !(intro.state === 'playing');
       if (FIN.gem.visible) FIN.gem.position.copy(FIN.gemC);
@@ -4130,19 +5837,20 @@ async function boot() {
       U.uLampOn.value[i] = L.on * fl;
       const fx = intro.state === 'playing' ? FLARE.value * 0.75 : 0, lo = Math.max(L.on, fx);
       L.paperMat.uniforms.uOn.value = Math.max(L.on * fl, fx);
-      L.halo.material.opacity = 0.03 + 0.65 * lo;
+      const pk = U.uPaperK.value;   // (w86) on paper the glow sprites are held back: the shu stays inside the lantern
+      L.halo.material.opacity = (0.03 + 0.65 * lo) * (1 - 0.8 * pk);
       L.halo.scale.setScalar(0.9 + 4.4 * lo * fl);
       let spread = 0;
       if (L.litT >= 0) {
         const a = t - L.litT;
-        if (a < 1.6) { const e = a / 1.6; L.ring.material.opacity = (1 - e) * 0.7; L.ring.scale.setScalar(0.5 + e * (reduce ? 3 : 9)); }
+        if (a < 1.6) { const e = a / 1.6; L.ring.material.opacity = (1 - e) * 0.7 * RING_K * (1 - 0.75 * pk); L.ring.scale.setScalar(0.5 + e * (reduce ? 3 : 9)); }
         else L.ring.material.opacity = 0;
         if (a < 1.2) {
           const e = a / 1.2, f = (1 - e) * (1 - e), g = Math.sqrt(e);
           L.flare.position.copy(L.world); L.streak.position.copy(L.world);
-          L.flare.material.opacity = f * (reduce ? 0.5 : 1);
+          L.flare.material.opacity = f * (reduce ? 0.5 : 1) * (1 - 0.85 * pk);
           L.flare.scale.setScalar(reduce ? 2 + 3 * g : 2 + 10 * g);
-          L.streak.material.opacity = reduce ? 0 : f * 0.85;
+          L.streak.material.opacity = reduce ? 0 : f * 0.85 * (1 - pk);
           L.streak.scale.set(16 * (0.35 + 0.65 * g), 0.5, 1);
         } else if (L.flare.material.opacity) { L.flare.material.opacity = 0; L.streak.material.opacity = 0; }
         if (a < 3) spread = (1 - a / 3) * Math.min(1, a / 0.25);
@@ -4182,7 +5890,7 @@ async function boot() {
     // ink trail
     const sp = D.speed;
     const skyNow = finSky();   // (w52) owner: the smoke round the flying dragon looked bad in the sky
-    inkAcc = skyNow ? 0 : inkAcc + dt * ((reduce ? 5 : 20) + sp * (reduce ? 0.8 : 8));
+    inkAcc = skyNow ? 0 : inkAcc + dt * ((reduce ? 5 : 20) + sp * (reduce ? 0.8 : 8)) * (INKM.on ? 0.2 : 1);   // (w87) less smoke round the ink dragon
     while (inkAcc >= 1) {
       inkAcc -= 1;
       const i = Math.min(N - 2, Math.floor(Math.pow(R0(), 1.5) * N * 0.85));
@@ -4211,6 +5919,7 @@ async function boot() {
     }
     trailMat.uniforms.uGrow.value = reduce ? 1.2 : 2.2;
     updateInk(dt);
+    if (shapeK > 0 && !reduce && !intro.drive) auraStep(dt, t); else if (AUR.pts) AUR.mat.uniforms.uT.value = t;   // (w81 round 3) room only
 
     // (5の5) the orb: sparks fly in from the four lanterns, fuse, the dragon takes it under the chin; then the moon
     if (orb.g.visible) {
@@ -4247,12 +5956,15 @@ async function boot() {
       const pop = reduce ? -1 : gg - FIN_BURST - FIN_WO;
       orb.k = kk * (1 - gone);
       // (w8) the charge swells it and every heartbeat throbs it; the shimmer quickens to a buzz
-      const pulse = (1 + (0.05 + 0.1 * ch) * Math.sin(t * (5.2 + 30 * ch))) * (1 + 0.3 * FIN.pulse);
+      // (w87j, owner "ぶるぶるしてる"; cause: the phase was t*(5.2+30ch), whose rate grew with the page's age and aliased into
+      // a random size every frame) the phase is accumulated with dt at a slow rate the frame rate can show
+      FIN.oPh = (FIN.oPh || 0) + (reduce ? 0 : dt * (4.0 + 5.0 * ch));
+      const pulse = (1 + (0.04 + 0.06 * ch) * Math.sin(FIN.oPh)) * (1 + 0.18 * FIN.pulse);
       const imp = reduce ? 0 : smooth(FIN_BURST - FIN_IMP, FIN_BURST - 0.03, gg) * (1 - gone);
       const big = (1 + 0.9 * ch) * (1 + 0.5 * fly) * (1 - 0.72 * imp) * (1 + 0.12 * imp * Math.sin(t * 90));
       orb.g.position.copy(gg >= FIN_LA && !reduce ? FIN.ballP : orb.p);
       orb.core.scale.setScalar((0.2 + 1.2 * kk) * big * pulse * (1 - gone) * (1 - smooth(0.02, 0.12, imp)) * DS);
-      orb.halo.scale.setScalar((0.5 + 3.2 * kk) * (1 + 0.6 * ch) * big * pulse * (1 - gone) * DS);
+      orb.halo.scale.setScalar((0.5 + 3.2 * kk) * (1 + 0.6 * ch) * big * pulse * (1 - gone) * DS * (PAPER.k >= 1 ? 0.42 : 1));   // (w87b) on paper the charged orb's halo was a red wash over most of the sheet (probe: w87b_cause.mjs, scene child 33): a vermilion bloom round the orb only
       orb.ring.material.opacity = 0;
       orb.halo.material.opacity = Math.min(1, (0.4 + 0.4 * kk + 0.2 * ch) * (1 - 0.6 * imp) * (1 - gone));
       // (w24) the husk replaces the core: shrinks with the implosion, then swells cracking until the second hit
@@ -4278,17 +5990,33 @@ async function boot() {
     const moonK = orb.grabT >= 0 ? (reduce ? 1 : (FIN.popped ? 1 - Math.exp(-Math.max(0, t - orb.grabT - FIN_BURST - FIN_WO - 0.14) * 4) : 0)) : 0;
     sky.material.uniforms.uMoon.value = moonK;
     sky.material.uniforms.uMoonDisc.value = orb.grabT >= 0 ? (reduce ? moonK : (FIN.popped || sky.material.uniforms.uCloud.value > 0.98 ? 1 : 0)) : 0;   // (w45) behind the clouds all along
-    U.uFogCol.value.lerpColors(fogDark, fogMoon, moonK); scene.fog.color.copy(U.uFogCol.value);
-    sky.material.uniforms.uHor.value.lerpColors(horDark, horMoon, moonK);
+    { const mkL = PAPER.k >= 1 ? 0 : moonK;   // (w87) on paper the moonlight is not light: the sheet stays pale
+      U.uFogCol.value.lerpColors(fogDark, fogMoon, mkL); scene.fog.color.copy(U.uFogCol.value);
+      sky.material.uniforms.uHor.value.lerpColors(horDark, horMoon, mkL); }
+    // (w87h, owner 2026-12-13 "満月もぱってだしてほしい晴れた瞬間に") the moon is there the moment the clouds are gone: a
+    // 0.18 s pop, not a 2 s brushing that started ~0.5 s after the sheet had cleared
+    const MOON_POP = (tt) => {
+      if (FIN.mpT < 0) FIN.mpT = tt;   // (w87j5, owner "まだ満月があとからでてきてる感じ") at the second hit itself (was: once the burst hole had spread, uPunch >= 0.62)   // the burst hole has opened past the frame: the clouds and the wash are gone (capture: blank sheet from uPunch ~0.62)
+      return FIN.mpT < 0 ? 0 : smooth(0, 0.04, tt - FIN.mpT);   // (w87j2, owner "もっとぱって満月でてほしい")
+    };
+    PAPER.moon = PAPER.k >= 1 && !reduce ? (orb.grabT >= 0 && FIN.popped ? MOON_POP(t) : 0)   // (w87e, owner 2026-12-12 "月がでるんおそい": ~1 s seen; w87d was 3.85) (w87d, owner 2026-12-12: slower, ~1.8 s seen; was 2.4) (w87c, owner 2026-12-12) on paper the moon is not there before the burst (it showed at a stroke when the clouds closed, and jumped at the burst); it is brushed in as the sheet clears
+      : Math.max(moonK, 0.8 * sky.material.uniforms.uMoonDisc.value);   // (w87) before the burst too the disc is bare paper under the wash, not a brown plate
     if (FIN.moonDir && FIN.moonDir.lengthSq()) {
       // (w47) as the camera comes down, the moon follows down and shrinks into the upper sky of the room frame, whole
       const gm = orb.grabT >= 0 ? t - orb.grabT : 0, mk = reduce ? 1 : smooth(FIN_BURST + 5.0, ASC_END + 0.4, gm);
-      const vh = THREE.MathUtils.degToRad(LY.fov / 2), hh = Math.atan(Math.tan(vh) * camera.aspect), mR = Math.min(0.22 * vh, 0.32 * hh);
-      FIN.mCur.subVectors(FIN.rT, FIN.rP).normalize();
-      const maz = Math.atan2(FIN.mCur.x, -FIN.mCur.z), mel = Math.asin(Math.max(-1, Math.min(1, FIN.mCur.y))) + vh - mR - 0.06 * vh;
-      FIN.mHome.set(Math.sin(maz) * Math.cos(mel), Math.sin(mel), -Math.cos(maz) * Math.cos(mel));
+      const vh = THREE.MathUtils.degToRad(LY.fov / 2), hh = Math.atan(Math.tan(vh) * camera.aspect), mR = Math.min(0.3 * vh, 0.4 * hh);   // (w87j6) 0.4/0.5 -> 0.3/0.4: it sits in the sky corner now   // (w87j3, owner "選択画面のときももっとでかくして"; was 0.22 / 0.32)
+      FIN.mCur.set(0, -Math.sin(LY.el), -Math.cos(LY.el));   // (w87j16, owner "視点うごかしたときに満月がいっしょにうごいてきておかしな位置にくる") from the room view at rest (az 0, no drift), not the live camera: the moon stays put in the sky with the ridges when the view is turned
+      // (w87j6, owner "選択画面のときの月の位置おかしいやろ") up in the clear sky at the upper left (was: top centre, behind the
+      // dragon and half sunk in the mountains): placed on the view's own axes, its rim a little in from the top and left edges
+      _mR.crossVectors(FIN.mCur, _mU.set(0, 1, 0)).normalize(); _mU.crossVectors(_mR, FIN.mCur).normalize();
+      const mxN = -(0.8 - Math.tan(mR) / Math.tan(hh)), myN = 0.86 - Math.tan(mR) / Math.tan(vh);
+      FIN.mHome.copy(FIN.mCur).addScaledVector(_mR, mxN * Math.tan(hh)).addScaledVector(_mU, myN * Math.tan(vh)).normalize();
       sky.material.uniforms.uMoonDir.value.copy(FIN.moonDir).lerp(FIN.mHome, mk).normalize();
-      sky.material.uniforms.uMoonBig.value = 5.2 + (mR / 0.052 - 5.2) * mk;
+      // (w87j2, owner "でかでかとえぐいいんぱくとで") bigger in the roar, and it lands: in at 1.5x, slammed down past its size and back
+      const mT = FIN.mpT >= 0 && !reduce ? t - FIN.mpT : 9, slam = 1 + 0.6 * Math.exp(-mT * 9) * Math.cos(mT * 13);   // (w87j3, owner "満月もっとでかくぱってでて")
+      if (mT < 0.05 && !FIN.mSlam) { FIN.mSlam = true; FIN.shake = Math.max(FIN.shake, 0.9); }
+      sky.material.uniforms.uMoonBig.value = (8.0 + (mR / 0.052 - 8.0) * mk) * (mk > 0.5 ? 1 : slam);
+      FIN.bgK = mk;
     }
     sky.position.copy(camera.position);
 
@@ -4345,38 +6073,77 @@ async function boot() {
     // driver builds it alongside the rest; boot waits only for the others (see bodyMatOld). Started early so it is ready
     // before the opening's last warm-up window: the room's first draw with it is that warm-up, not a stall at the lift
     const bodyStandIn = new THREE.Mesh(body.mesh.geometry, bodyMat); bodyStandIn.frustumCulled = false;
+    // (w87j16, owner "まだかくついてる", measured: these four calls ran as one 62 ms task, a stall in the pause before the
+    // third stroke) each is its own slice now, so a brush frame can come between them
     body.mesh.parent.add(bodyStandIn);
     const qMain = renderer.compileAsync(scene, camera);
+    await __Y('compile: body, room');
     renderer.setRenderTarget(water.getRenderTarget()); water.visible = false;
     const qRT = renderer.compileAsync(scene, camera);
     renderer.setRenderTarget(null); water.visible = true;
     bodyStandIn.removeFromParent();
+    await __Y('compile: body, mirror');
     const pMain = renderer.compileAsync(scene, camera);
+    await __Y('compile: room');
     renderer.setRenderTarget(water.getRenderTarget()); water.visible = false;
     const pRT = renderer.compileAsync(scene, camera);
     renderer.setRenderTarget(null); water.visible = true;
+    await __Y('compile: mirror');
     await Promise.all([pMain, pRT]);
     // its uniform table is read now (as the boot warm-up did for every program in w75), not on the room's first frame
     const useNew = () => { for (const p of renderer.info.programs) p.getUniforms(); body.mesh.material = bodyMat; bodyNewReady = true; };
     Promise.all([qMain, qRT]).then(useNew, useNew);
   } else { body.mesh.material = bodyMat; renderer.compile(scene, camera); bodyNewReady = true; }
+  // (w87j15, owner "最初の漢字書き始めなんかとまるくねらぐみたいな", measured: the opening's first warm-up frame took 1.4 s of
+  // main thread + ~1 s more, the brush frozen through it) the paper pass was made and its (now large) program compiled
+  // synchronously on that frame: it is made here and handed to the driver to build in the background while the brush runs
+  if (renderer.compileAsync && renderer.capabilities.isWebGL2 !== false && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'))) {
+    try { paperMake(); PAPER.ready = false; renderer.compileAsync(PAPER.sc, PAPER.cam).then(() => { PAPER.ready = true; }, () => { PAPER.ready = true; }); } catch (e) { PAPER.rt = null; PAPER.ready = true; /* made on its first frame as before */ }
+  }
   glowMesh.visible = false; wake.mesh.visible = false;
+  inkModelLoad();   // (w82) not awaited: the room's model comes in behind the opening
   let roomWarmed = false;   // (sho-proto) see the hold at the top of frame()
+  // (test only) ?orbit=1: drag = turn, wheel = zoom, around the dragon's head, like a model viewer. Off in normal use.
+  const ORB = new URLSearchParams(location.search).has('orbit') ? { yaw: 0.6, pitch: 0.15, dist: 9, tgt: null, drag: null, paused: true } : null;
+  if (ORB) {
+    window.__orb = ORB;
+    addEventListener('keydown', (e) => { if (e.code === 'Space') { ORB.paused = !ORB.paused; e.preventDefault(); e.stopPropagation(); } }, true);
+    addEventListener('pointerdown', (e) => { ORB.drag = [e.clientX, e.clientY]; }, true);
+    addEventListener('pointerup', () => { ORB.drag = null; }, true);
+    addEventListener('pointermove', (e) => {
+      if (!ORB.drag) return;
+      ORB.yaw -= (e.clientX - ORB.drag[0]) * 0.008; ORB.pitch = Math.max(-1.4, Math.min(1.4, ORB.pitch + (e.clientY - ORB.drag[1]) * 0.008));
+      ORB.drag = [e.clientX, e.clientY];
+    }, true);
+    addEventListener('wheel', (e) => { ORB.dist = Math.max(2, Math.min(60, ORB.dist * Math.exp(e.deltaY * 0.001))); }, { capture: true, passive: true });
+  }
+  const _orbP = new THREE.Vector3();
+  function orbitCam() {
+    if (ORB.leg != null && legs[ORB.leg]) dragon.localToWorld(_orbP.copy(legs[ORB.leg].pts[2]));   // test only: look at a hand
+    else head.getWorldPosition(_orbP);
+    ORB.tgt = ORB.tgt ? ORB.tgt.lerp(_orbP, 0.08) : _orbP.clone();
+    const c = Math.cos(ORB.pitch);
+    camera.position.set(ORB.tgt.x + ORB.dist * Math.sin(ORB.yaw) * c, ORB.tgt.y + ORB.dist * Math.sin(ORB.pitch), ORB.tgt.z + ORB.dist * Math.cos(ORB.yaw) * c);
+    camera.up.set(0, 1, 0); camera.lookAt(ORB.tgt); camera.updateMatrixWorld();
+  }
   function frame(nowMs) {
     raf = requestAnimationFrame(frame);
     if (window.__ryuFreeze) { last = nowMs; return; }   // test hook: hold the clock so a screenshot shows an exact time
     // let exactly one room frame through once the room is ready and the opening says the brush is held still ('warm'),
     // so its first-frame costs (lazy 2D textures, first draws) land there instead of on the first transition frame (SPEC 15)
-    if (window.__shoHoldRoom && !(!roomWarmed && window.__ryuReady && bodyNewReady && window.__shoHoldRoom === 'warm' && (roomWarmed = true))) { last = nowMs; return; }   // sho-proto: otherwise no room frames under the paper while the brush writes
+    if (window.__shoHoldRoom && !(!roomWarmed && window.__ryuReady && bodyNewReady && PAPER.ready !== false && window.__shoHoldRoom === 'warm' && (roomWarmed = true))) { last = nowMs; return; }   // sho-proto: otherwise no room frames under the paper while the brush writes
     const raw = (nowMs - last) / 1000; last = nowMs;
     if (raw > 0 && raw < 1) fps += (1 / raw - fps) * 0.05;
     const dt = Math.min(Math.max(raw, 0), 1 / 20) * (FIN.ts || 1);   // (w9) slow motion at the finale's burst
     if (dt <= 0) return;
-    U.uTime.value += dt;
+    const orbHold = ORB && ORB.paused && intro.state !== 'playing';   // (test only) hold the dragon still, keep drawing so the view can turn
+    if (!orbHold) U.uTime.value += dt;
     try {
-      step(dt, U.uTime.value);
+      if (!orbHold) step(dt, U.uTime.value);
+      if (ORB) orbitCam();   // (test only, ?orbit=1) free look around the dragon
       if (window.__labNoCurtain) { window.__labCurtain = +dimEl.style.opacity || 0; dimEl.style.opacity = '0'; }   // (頭と口 ⓪, test only) frames without the curtain
-      renderer.render(scene, camera);
+      inkPost(orbHold ? 0 : dt);   // (w84) the model's painted pass
+      paperRender(dt);   // (w85) the room, on paper once the ink model is up
       if (window.__labLog && intro.state === 'playing') window.__labLog.push(labRec());   // (頭と口 ⓪, test only)
     } catch (e) {
       cancelAnimationFrame(raf);
@@ -4627,6 +6394,8 @@ async function boot() {
     get mode() { return state.mode; },
     get audio() { return { state: sound.state, enabled: sound.enabled, built: !!sound.ctx, liveVoices: sound.voices, nodes: sound.nodeNames(), lastEvents: sound.lastEvents.slice(), peakDb: sound.peakDb() }; },
     get fps() { return Math.round(fps * 10) / 10; },
+    get paperK() { return PAPER.k; },
+    _w87: { AUR, INKM, PAPER, scene, FIN, Pd, camera, head, get g() { return orb.grabT >= 0 ? U.uTime.value - orb.grabT : -1; } },   // (test only) the parts of the paper room, for the capture scripts
     get dpr() { return renderer.getPixelRatio(); },
     get cam() { const r = (v) => [v.x, v.y, v.z].map((x) => Math.round(x * 100) / 100); return { pos: r(cam.pos), tgt: r(cam.tgt), lift: Math.round(cam.lift * 100) / 100, fly: !!cam.fly }; },
     get reduce() { return reduce; },

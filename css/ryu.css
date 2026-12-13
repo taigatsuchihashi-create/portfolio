@@ -61,6 +61,12 @@ canvas#cv { position: fixed; inset: 0; width: 100%; height: 100%; display: block
   max-width: calc(100% - 2 * (var(--edge) + 160px)); text-align: center; font-size: 12px; letter-spacing: .3em; color: var(--washi);
   background: rgba(7,6,10,.8); border-radius: 3px; padding: .25em .9em .25em 1.2em; line-height: 2; transition: opacity 1.2s; pointer-events: none; }
 .hint.gone { opacity: 0; }
+/* licence credit for the dragon model (CC BY): small, bottom right, above the canvas */
+.model-credit { position: fixed; right: var(--edge); bottom: calc(var(--edge) + 40px + env(safe-area-inset-bottom)); z-index: 6; margin: 0;
+  font-size: 10.5px; letter-spacing: .08em; color: rgba(239,230,210,.5); pointer-events: auto; }
+.model-credit a { color: inherit; text-decoration: underline; text-decoration-color: rgba(239,230,210,.28); text-underline-offset: 3px; }
+.model-credit a:hover, .model-credit a:focus-visible { color: rgba(239,230,210,.9); }
+@media (max-width: 720px) { .model-credit { left: var(--edge); right: var(--edge); top: calc(var(--edge) + 52px + env(safe-area-inset-top)); bottom: auto; text-align: right; font-size: 9.5px; } }
 .hint .hp { white-space: nowrap; }
 .hint .hs { margin: 0 1.1em; }
 .room.off .tally, .room.off .hint { opacity: 0; transition: opacity .4s; }
@@ -195,3 +201,60 @@ html:not(.js) #sho, html:not(.js) .sho-hint, html:not(.js) .sho-snd { display: n
 .sho-snd[aria-pressed="false"] .ic { background: #2a241f; }
 .sho-snd:hover { background: rgba(241,235,223,.96); }
 .sho-snd:focus-visible { outline: 2px solid #b8382a; outline-offset: 3px; }
+
+/* ---------- (w85) the room on paper: ink-black and vermilion in place of gold on black ---------- */
+.head, .head .name, .list, .snd, .tally span, .model-credit { transition: color .9s ease, background-color .9s ease, border-color .9s ease, box-shadow .9s ease, opacity .8s ease; }
+.lamp .lamp-l { transition: opacity .8s, color .9s ease, background-color .9s ease; }
+.hint { transition: opacity 1.2s, color .9s ease, background-color .9s ease; }
+/* a patch of the paper's own colour sits behind the text, so it keeps about 4.5:1 or more even when the black ink passes behind it */
+html.paper-room .head { color: #8f2a1e; text-shadow: none; background: rgba(239,230,210,.86); box-shadow: 0 0 10px 8px rgba(239,230,210,.86); }
+html.paper-room .head .name { color: #1d1916; }
+html.paper-room .list { color: #1d1916; border-bottom-color: rgba(29,25,22,.55); text-shadow: none; background: rgba(239,230,210,.86); box-shadow: 0 0 10px 8px rgba(239,230,210,.86); }
+html.paper-room .list:hover, html.paper-room .list:focus-visible { color: #9c2b1e; border-color: #9c2b1e; }
+html.paper-room .snd { --kin: #1d1916; background: rgba(239,230,210,.8); border-color: rgba(29,25,22,.45); color: #1d1916; }
+html.paper-room .snd:hover { border-color: #9c2b1e; }
+html.paper-room .lamp .lamp-l { color: #1d1916; background: rgba(239,230,210,.88); }
+html.paper-room .lamp:hover .lamp-l, html.paper-room .lamp:focus-visible .lamp-l { color: #9c2b1e; }
+html.paper-room .tally span { border-color: rgba(29,25,22,.5); color: rgba(29,25,22,.74); background: rgba(239,230,210,.82); }
+html.paper-room .tally span.on { color: #efe6d2; background: #1d1916; border-color: #1d1916; }
+html.paper-room .tally.done span.on { background: var(--shu); border-color: var(--shu); color: #fbf3ec; }
+html.paper-room .hint { color: #1d1916; background: rgba(239,230,210,.88); }
+html.paper-room .model-credit { color: rgba(29,25,22,.86); background: rgba(239,230,210,.74); padding: .2em .7em; border-radius: 2px; }
+html.paper-room .model-credit a { text-decoration-color: rgba(29,25,22,.45); }
+html.paper-room .model-credit a:hover, html.paper-room .model-credit a:focus-visible { color: #9c2b1e; }
+html.paper-room .snd:focus-visible, html.paper-room .lamp:focus-visible { outline-color: #9c2b1e; }
+@media (max-width: 720px) { html.paper-room .model-credit { left: auto; max-width: calc(100% - 2 * var(--edge)); } }
+@media (prefers-reduced-motion: reduce) { .head, .head .name, .list, .snd, .model-credit { transition: none; } }
+
+/* ---------- (w87j10, owner 2026-12-13 "槌橋泰雅もださい" / "右上のやつもフォントとかもふくめてかっこよく" /
+   "浮いてるテキストボックス" / "左下の漢字4つのやつもいる？") the name is written down the edge like a signature with a
+   red seal under it; the top-right links are plain brushed text; no floating boxes (lantern captions only on hover or focus,
+   the credit as small ink), and the tally row is gone ---------- */
+.head { flex-direction: column; align-items: center; gap: 12px; }
+.head .name { writing-mode: vertical-rl; font-family: "Yuji Syuku", var(--mincho); font-size: 23px; letter-spacing: .3em; line-height: 1; font-weight: 400; }
+.head .seal { order: 2; width: 26px; height: 26px; border: 0; border-radius: 3px; background: var(--shu); color: #fbf3ec; font-size: 15px; font-weight: 600;
+  transform: rotate(-4deg); box-shadow: inset 0 0 0 1.5px rgba(251,243,236,.35), inset 0 0 6px rgba(80,10,4,.45); }
+html.paper-room .head { background: none; box-shadow: none; text-shadow: 0 0 6px rgba(239,230,210,.95), 0 0 14px rgba(239,230,210,.9); }
+html.paper-room .head .name { color: #14110f; }
+.corner { gap: 0; align-items: center; }
+.list, html.paper-room .list { font-size: 13px; letter-spacing: .38em; padding: 4px 0 7px .38em; border: 0; background: none; box-shadow: none;
+  background-image: linear-gradient(90deg, transparent 0, currentColor 12%, currentColor 70%, transparent 100%); background-size: 100% 1.5px; background-repeat: no-repeat; background-position: 0 100%; }
+html.paper-room .list { color: #14110f; text-shadow: 0 0 6px rgba(239,230,210,.95), 0 0 14px rgba(239,230,210,.9); }
+.snd, html.paper-room .snd { background: none; border: 0; padding: 4px 0 7px 0; margin-left: 22px; padding-left: 22px; font-size: 13px; letter-spacing: .32em;
+  border-left: 1px solid currentColor; border-image: linear-gradient(transparent, currentColor 30%, currentColor 70%, transparent) 1; }
+html.paper-room .snd { color: #14110f; text-shadow: 0 0 6px rgba(239,230,210,.95), 0 0 14px rgba(239,230,210,.9); }
+html.paper-room .snd:hover, html.paper-room .snd[aria-pressed="true"] { color: #9c2b1e; --kin: #9c2b1e; }
+.lamp.lit .lamp-l { opacity: 0; }
+.lamp:hover .lamp-l, .lamp:focus-visible .lamp-l { opacity: 1; }
+.lamp .lamp-l, html.paper-room .lamp .lamp-l { background: none; font-size: 13px; font-weight: 600; }
+html.paper-room .lamp .lamp-l { color: #14110f; text-shadow: 0 0 6px rgba(239,230,210,.95), 0 0 12px rgba(239,230,210,.9); }
+.tally { display: none; }
+.model-credit, html.paper-room .model-credit { background: none; padding: 0; letter-spacing: .06em; }   /* (w87j14, kenshou) keeps its row above the hint; on phones clear of the name column */
+@media (min-width: 721px) { .model-credit { font-size: 10px; } }
+@media (max-width: 720px) { .model-credit { left: calc(var(--edge) + 50px); } }
+html.paper-room .model-credit { color: rgba(20,17,15,.72); text-shadow: 0 0 4px rgba(239,230,210,1), 0 0 10px rgba(239,230,210,.95); }
+.head .seal.carved { width: 40px; height: 40px; background-color: transparent; background-size: contain; background-repeat: no-repeat; color: transparent;
+  border-radius: 0; box-shadow: none; transform: none; text-shadow: none; }
+@media (max-width: 720px) { .head .name { font-size: 17px; } .snd, html.paper-room .snd { margin-left: 14px; padding-left: 14px; } }
+/* (w87j11, owner "マウスでなんとかのもテキストボックスが邪魔") the hint line without its box: ink on the paper with a paper halo */
+html.paper-room .hint { background: none; color: #14110f; font-weight: 600; text-shadow: 0 0 5px rgba(239,230,210,1), 0 0 12px rgba(239,230,210,.95), 0 0 22px rgba(239,230,210,.8); }

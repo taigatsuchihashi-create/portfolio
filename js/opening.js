@@ -25,7 +25,8 @@
   const small = Math.min(innerWidth, innerHeight) < 600 || coarse;
   const DPR = Math.min(2, devicePixelRatio || 1);
   let seen = false;
-  try { seen = !!localStorage.getItem('shoSeen'); } catch (_) { /* storage off */ }
+  // (w87f, owner 2026-12-13: a reload went back to the old short opening) every visit plays the full first-visit opening
+  // try { seen = !!localStorage.getItem('shoSeen'); } catch (_) { /* storage off */ }
   const PACE = seen ? 1.6 : 1;                          // second visit: the same writing, quicker (condition 8)
   window.__shoHoldRoom = true;                          // no room frames under the paper while the brush writes
   // the room starts building at the held pause before the first lifted stroke, so its first heavy slices (DOM, WebGL
@@ -39,7 +40,7 @@
     vmax: 2300,                // glyph units / s at full travel speed (1000 units = glyph box)
     airSpeed: 2600,            // brush in the air between strokes
     pause: 0.3,                // 溜め before a stroke that starts off the paper (>= 0.25 s)
-    pauseBig: 0.6,             // the long gather before the final 辶
+    pauseBig: 0.3,             // the gather before the final 辶 (w87f, owner 2026-12-13: the 辶 took too long; was 0.6)
     zohoDwell: 0.22,           // 蔵鋒: back-step + press (research: ~0.15-0.3 s)
     tomeDwell: 0.12,
     harai: 0.27,               // share of stroke that tapers (research: 20-30%)
@@ -52,7 +53,7 @@
     { entry: 'zoho', end: 'lift', v: 1.0, w: 1.0, dip: 1 },
     { entry: 'flow', end: 'harai', v: 1.1, w: 1.0 },
     { entry: 'flow', end: 'lift', v: 0.95, w: 0.9 },
-    { entry: 'zoho', end: 'harai', v: 1.25, w: 1.05, dip: 0.72, big: true },
+    { entry: 'zoho', end: 'harai', v: 1.8, w: 1.05, dip: 0.72, big: true },   // (w87f) quicker 辶 (was v 1.25)
   ];
 
   // ---------------------------------------------------------------- helpers
@@ -165,7 +166,7 @@
   // the room may take its one warm-up frame (main.js, ~180 ms of first-draw work) only while the brush is held still before
   // a lifted stroke, or after the last stroke before the seal, so the stall never lands on a moving stroke (SPEC 15)
   const warmWins = strokeInfo.filter((q, k) => k > 0 && q.gather >= 0.25).map((q) => [strokeInfo[q.i - 2].t1 + 0.12, q.t0 - 0.1])
-    .concat([[T_WRITE + 0.05, T_WRITE + 0.3]]).filter((w) => w[1] > w[0]);
+    .concat([[T_WRITE + 0.05, T_WRITE + 0.3]]).filter((w) => w[1] - w[0] >= 0.24);   // (w87j16, owner "まだかくついてる") only a hold long enough to hide the ~0.1 s frame (the short one before the third stroke showed it)
   let tGo = tSeal + 0.32;                     // the ink starts to lift (motion never stops in between)
 
   // ---------------------------------------------------------------- stroke geometry (precomputed once)
@@ -198,7 +199,7 @@
   }
 
   // ---------------------------------------------------------------- layout: the whole glyph keeps >= 16 px clear (condition 19)
-  const SEAL = { x: 58, y: 852, w: 60, h: 108 };      // lower left, away from the 辶 flick tip (861,643)
+  const SEAL = { x: 48, y: 852, w: 108, h: 108 };       // (w87i2) square, its foot where the old one's was      // lower left, away from the 辶 flick tip (861,643)
   const box = { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 };
   const grow = (b, x, y, r) => { b.x0 = Math.min(b.x0, x - r); b.x1 = Math.max(b.x1, x + r); b.y0 = Math.min(b.y0, y - r); b.y1 = Math.max(b.y1, y + r); };
   for (const s of S) if (s.kind !== 'x') grow(box, s.x, s.y, s.hw * 1.12 + 8);
@@ -774,18 +775,74 @@
   }
 
   // seal 泰雅 (same as the gate), lower left, on its own layer
-  function stampSeal() {
-    const t2 = sealCv.getContext('2d');
-    t2.scale(3, 3);
-    t2.fillStyle = 'rgba(184,56,42,0.94)'; t2.fillRect(0, 0, SEAL.w, SEAL.h);
-    t2.globalCompositeOperation = 'destination-out'; t2.fillStyle = '#000';
-    t2.font = `600 ${SEAL.w * 0.62}px "Shippori Mincho","Yu Mincho","YuMincho","Hiragino Mincho ProN",serif`;
-    t2.textAlign = 'center'; t2.textBaseline = 'middle';
-    t2.fillText('泰', SEAL.w / 2, SEAL.h * 0.29); t2.fillText('雅', SEAL.w / 2, SEAL.h * 0.72);
-    t2.lineWidth = 3; t2.strokeStyle = '#000'; t2.strokeRect(5, 5, SEAL.w - 10, SEAL.h - 10);
-    for (let i = 0; i < 70; i++) { t2.globalAlpha = 0.5 + rand() * 0.5; t2.beginPath(); t2.arc(rand() * SEAL.w, rand() * SEAL.h, 0.4 + rand() * 1.4, 0, 7); t2.fill(); }
-    grow(drawnBox, SEAL.x, SEAL.y, 0); grow(drawnBox, SEAL.x + SEAL.w, SEAL.y + SEAL.h, 0);
+  // (w87i, owner 2026-12-13 "泰雅のはんこもっとかっこよく…読めなくてもいいくらいのかっこいいやつ") a carved seal, not a
+  // typed one: 泰 and 雅 cut as seal-script lines (even width, square turns, filling the face), white on vermilion; the
+  // face's edge chipped, the cinnabar uneven (pressed harder in places, starved in others), a few strokes run into the rim
+  // (w87i2, owner 2026-12-13 "はんこ正方形のかっこいいやつあるやん国のハンコみたいなあんな感じ") a square state seal
+  // after 御璽/国璽: red lines on the paper (朱文) inside a heavy rim, 泰 on the right and 雅 on the left, cut in 九畳篆,
+  // the official seal script whose strokes fold back and forth until they fill the face (legibility is not the point)
+  // glyph parts are in one character's box (0..1 each way); {f:[x0,x1,y,n]} is a stroke folded n times downward
+  const SEAL_GLYPH = [
+    // 泰
+    [{ f: [0.06, 0.94, 0.03, 3] }, [[0.5, 0.18], [0.5, 0.31]], { f: [0.04, 0.96, 0.31, 2] },
+     [[0.06, 0.44], [0.06, 0.56], [0.36, 0.56], [0.36, 0.48]], [[0.94, 0.44], [0.94, 0.56], [0.64, 0.56], [0.64, 0.48]],
+     [[0.5, 0.42], [0.5, 0.97], [0.36, 0.97], [0.36, 0.9]],
+     [[0.04, 0.66], [0.36, 0.66], [0.36, 0.78], [0.04, 0.78], [0.04, 0.97], [0.22, 0.97]],
+     [[0.96, 0.66], [0.64, 0.66], [0.64, 0.78], [0.96, 0.78], [0.96, 0.97], [0.66, 0.97]]],
+    // 雅
+    [{ f: [0.03, 0.42, 0.03, 2] }, [[0.3, 0.17], [0.3, 0.97], [0.16, 0.97], [0.16, 0.89]],
+     [[0.04, 0.23], [0.04, 0.42], [0.42, 0.42]], [[0.04, 0.56], [0.18, 0.56], [0.18, 0.82], [0.04, 0.82]],
+     [[0.62, 0.03], [0.54, 0.03], [0.54, 0.97]], [[0.78, 0.03], [0.78, 0.12], [0.97, 0.12]],
+     { f: [0.62, 0.97, 0.24, 2] }, { f: [0.62, 0.97, 0.46, 2] }, { f: [0.62, 0.97, 0.68, 2] }, [[0.62, 0.92], [0.97, 0.92]],
+     [[0.8, 0.24], [0.8, 0.86]]]
+  ];
+  function stampSeal() { paintSeal(); grow(drawnBox, SEAL.x, SEAL.y, 0); grow(drawnBox, SEAL.x + SEAL.w, SEAL.y + SEAL.h, 0); }
+  function paintSeal() {
+    const t2 = sealCv.getContext('2d'), K = 3, Wc = sealCv.width, Hc = sealCv.height, sr = rng(9150);
+    t2.setTransform(1, 0, 0, 1, 0, 0); t2.clearRect(0, 0, Wc, Hc);
+    t2.save(); t2.translate(Wc / 2, Hc / 2); t2.rotate(-0.018); t2.translate(-Wc / 2, -Hc / 2);
+    t2.strokeStyle = t2.fillStyle = 'rgb(176,36,28)'; t2.lineJoin = 'miter'; t2.lineCap = 'square';
+    // the rim: a heavy square whose sides waver a little, the corners barely softened
+    const pad = 1.5 * K, rw = 7 * K, edge = [];
+    const side = (x0, y0, x1, y1, n) => { for (let i = 0; i < n; i++) { const u = i / n, j = (sr() - 0.5) * 1.1 * K; edge.push([x0 + (x1 - x0) * u + (y1 - y0 ? j : 0), y0 + (y1 - y0) * u + (x1 - x0 ? j : 0)]); } };
+    const o = pad + rw / 2;
+    side(o, o, Wc - o, o, 16); side(Wc - o, o, Wc - o, Hc - o, 16); side(Wc - o, Hc - o, o, Hc - o, 16); side(o, Hc - o, o, o, 16);
+    t2.lineWidth = rw; t2.beginPath(); edge.forEach((q, i) => (i ? t2.lineTo(q[0], q[1]) : t2.moveTo(q[0], q[1]))); t2.closePath(); t2.stroke();
+    // the script: even lines, square turns, a knife's small waver; two tall cells, 泰 on the right
+    const m = pad + rw + 3.4 * K, gap = 4 * K, cw = (Wc - 2 * m - gap) / 2, ch = Hc - 2 * m, lw = 3.9 * K, fg = 0.075;
+    t2.lineWidth = lw;
+    SEAL_GLYPH.forEach((G, ci) => {
+      const ox = ci === 0 ? m + cw + gap : m, P = (x, y) => [ox + x * cw + (sr() - 0.5) * 0.5 * K, m + y * ch + (sr() - 0.5) * 0.5 * K];
+      for (const L of G) {
+        let pts = L;
+        if (L.f) {     // fold: across, down, back, down, across...
+          const [x0, x1, y, n] = L.f; pts = [];
+          for (let r = 0; r < n; r++) { const yy = y + r * fg, a0 = r % 2 ? x1 : x0, a1 = r % 2 ? x0 : x1; pts.push([a0, yy], [a1, yy]); }
+        }
+        t2.beginPath(); pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? t2.lineTo(x, y) : t2.moveTo(x, y); }); t2.stroke();
+      }
+    });
+    t2.restore();
+    // the cinnabar: uneven pressure (a soft blotchy field), chips off the rim, starved specks inside
+    const im = t2.getImageData(0, 0, Wc, Hc), d = im.data;
+    for (let y = 0; y < Hc; y++) for (let x = 0; x < Wc; x++) {
+      const i = (y * Wc + x) * 4; if (!d[i + 3]) continue;
+      const blot = vn2(x / 26, y / 26, 9151) * 0.65 + vn2(x / 7, y / 7, 9152) * 0.35, fine = vn2(x / 2.2, y / 2.2, 9153);
+      const rim = Math.min(x, y, Wc - 1 - x, Hc - 1 - y) / K;
+      let a = 0.7 + 0.32 * blot;
+      if (fine > 0.9 - 0.12 * Math.max(0, 1 - rim / 6) * blot) a = 0;
+      if (rim < 2.5 && vn2(x / 6, y / 6, 9154) > 0.7) a = 0;
+      d[i + 3] = Math.round(d[i + 3] * clamp(a));
+    }
+    t2.putImageData(im, 0, 0);
   }
+  // (w87j11, owner 2026-12-13 "左上の泰のハンコださい…ハンコとかオープニングのやつにしてや") the room's header carries the
+  // same carved seal the opening stamps (painted once here, the same seed, so it is the very same impression)
+  try {
+    paintSeal();
+    const hs = document.querySelector('.head .seal');
+    if (hs) { hs.style.backgroundImage = `url(${sealCv.toDataURL('image/png')})`; hs.classList.add('carved'); }
+  } catch (e) { /* the typed seal stays */ }
 
   // ---------------------------------------------------------------- writing: commit finished strokes, redraw the live one
   let cursor = 0, liveG = -1;
@@ -863,7 +920,8 @@
   // mouth replaces the round hole in the paper). VORTEX keeps its name: sim seconds from the lift to entering the room
   // (a skip makes it 0: the old round hole)
   // (5の7 追記) the first visit runs the claw (0..2.2) and the eye (2.2..4.5) before the room comes in; later visits keep 1.2
-  let VORTEX = seen ? 1.2 : 4.5;
+  // (w87h, owner 2026-12-13 "目のパートちょっとながいかも") the eye holds 0.7 s less: the room comes in at 3.8, not 4.5
+  let VORTEX = seen ? 1.2 : 3.8;
   let vortexC = null, quakeAt = -1, lastHead = null;
   const VORTEX_R = 340;                          // glyph units: the body's reach from the head
   // the body's line from the head (s = 0) to the tail (s = 1), in VORTEX_R units, y down: the head faces right, the neck
@@ -1178,8 +1236,10 @@
     let acc = 0;
     return st.map((v, i) => { const a = acc / sum * Math.PI * 2; acc += v; const out = i % 2 === 0;
       const r = out ? 0.9 + 0.65 * hash01(i, 73) ** 1.6 : 0.7 + 0.18 * hash01(i, 72);
-      return [a, r * (1 + 0.32 * Math.max(0, Math.cos(2 * (a - 2.3))))]; });
+      return [a, r * (1 + 0.32 * Math.max(0, Math.cos(2 * (a - 2.3)))), r]; });
   })();
+  // (w87) the tear runs along the claw marks as they were actually struck (the first visit's lean with the screen's diagonal)
+  const tearAim = (dir) => { for (const e of TEAR) e[1] = e[2] * (1 + 0.32 * Math.max(0, Math.cos(2 * (e[0] - dir)))); };
   const tearPt = (m, i, g = 1) => { const [a, r] = TEAR[(i + TEAR.length) % TEAR.length]; return [m.cx + Math.cos(a) * r * m.R * g, m.cy + Math.sin(a) * r * m.R * g]; };
   function tearPath(c, m) {
     for (let i = 0; i < TEAR.length; i++) {
@@ -1332,11 +1392,16 @@
     const first = !seen;
     // (owner 2026-12-10: tear it much bigger) the first visit's gashes are sized on the long side too, so a portrait phone
     // gets them past the glyph as well
-    const U = first ? Math.min(Math.max(W, H) * 0.62, Math.min(W, H) * 1.6) : Math.min(W, H), a = 2.3, d = [Math.cos(a), Math.sin(a)], n = [-d[1], d[0]];
-    const sp = U * (first ? 0.14 : 0.088), gs = [];   // (owner 2026-12-10: tear it much bigger) the first visit spans the screen
+    // (w87, owner 2026-12-12: the slashes are too small) the first visit's stroke leans toward the screen's own diagonal and
+    // is sized on the chord through the middle of the screen along it, so the four slashes run nearly edge to edge
+    const a = first ? 2.3 + 0.6 * (Math.PI - Math.atan2(H, W) - 2.3) : 2.3, d = [Math.cos(a), Math.sin(a)], n = [-d[1], d[0]];
+    tearAim(a);
+    const chord = 2 * Math.min(W / 2 / Math.abs(d[0]), H / 2 / Math.abs(d[1]));
+    const U = first ? chord * 0.78 : Math.min(W, H);
+    const sp = U * (first ? 0.165 : 0.088), gs = [];   // (owner 2026-12-10: tear it much bigger) the first visit spans the screen
     for (let i = 0; i < CLAW_N; i++) {
       const m = (CLAW_N - 1) / 2, o = (i - m) * sp, mid = 1 - Math.abs(i - m) / m;
-      const L = U * (first ? 0.86 + 0.22 * mid : 0.46 + 0.16 * mid) * (0.94 + 0.12 * hash01(i, 120));
+      const L = U * (first ? 1.0 + 0.27 * mid : 0.46 + 0.16 * mid) * (0.94 + 0.12 * hash01(i, 120));
       const sh = (hash01(i, 121) - 0.5) * 0.08 * U - (i - m) * 0.035 * U;    // the fingers are staggered along the stroke
       const b = [cx + n[0] * o * 0.8 + d[0] * (sh - L / 2), cy + n[1] * o * 0.8 + d[1] * (sh - L / 2)];
       const t = [cx + n[0] * o * 1.2 + d[0] * (sh + L / 2), cy + n[1] * o * 1.2 + d[1] * (sh + L / 2)];
@@ -1350,7 +1415,7 @@
         jl.push((vn2(f * 7, i * 3.1, 131) - 0.5) * 0.55 + (hash01(k + i * 97, 132) - 0.5) * 0.35);
         jr.push((vn2(f * 7, i * 3.1 + 40, 133) - 0.5) * 0.55 + (hash01(k + i * 97, 134) - 0.5) * 0.35);
       }
-      gs.push({ i, P, N, jl, jr, wm: U * (0.042 + 0.016 * mid) * (first ? 2.1 : 1), t0: first ? 0.6 + 0.03 * i : s * 0.12 + 0.034 * i, dur: first ? 0.2 : 0.13 });
+      gs.push({ i, P, N, jl, jr, wm: U * (0.042 + 0.016 * mid) * (first ? 2.3 : 1), t0: first ? 0.6 + 0.022 * i : s * 0.12 + 0.034 * i, dur: 0.13 });   // (w87) first visit: a faster strike (was 0.2 s per slash)
     }
     // the eyes: level with each other, on the two middle gashes a little above the centre
     const ey = cy - U * 0.05, eyes = [];
@@ -1372,10 +1437,36 @@
     // (5の7 追記) the lightning is gone (owner: no thunder). The first visit's torn bits: small scraps knocked off the edges
     // as each claw passes, falling and fluttering down over the paper
     const chips = [];
-    if (first) for (const g of gs) for (let j = 0; j < 6; j++) {
+    if (first) for (const g of gs) for (let j = 0; j < 10; j++) {
       const h = (q) => hash01(g.i * 17 + j, q), f = 0.12 + 0.76 * h(210), k = Math.round(f * CLAW_K), sd = h(211) < 0.5 ? 1 : -1;
-      chips.push({ g, k, sd, t0: g.t0 + g.dur * (1 - Math.pow(1 - f, 1 / 2.2)), r: U * (0.005 + 0.011 * h(212)), ar: 0.5 + 0.8 * h(213),
-        v: [(h(214) - 0.5) * U * 0.25, -U * (0.05 + 0.12 * h(215))], spin: (h(216) - 0.5) * 14, tum: 4 + 6 * h(217), ph: h(218) * 6.3 });
+      chips.push({ g, k, sd, t0: g.t0 + g.dur * (1 - Math.pow(1 - f, 1 / 2.2)), r: U * (0.006 + 0.017 * h(212) * h(212)), ar: 0.5 + 0.8 * h(213),
+        v: [(h(214) - 0.5) * U * 0.5, -U * (0.08 + 0.2 * h(215))], spin: (h(216) - 0.5) * 14, tum: 4 + 6 * h(217), ph: h(218) * 6.3 });
+    }
+    // (w87) the ink the claws throw (first visit): a blot where each claw digs in, dry-brush streaks running on past each
+    // slash's end, barbs raked off its sides, and drops flung ahead and out. All fixed here; drawInkHit shows each once the
+    // claw's point has passed its place. an: direction, l: length, w: width, t: when (claw clock)
+    const inkHit = [];
+    if (first) for (const g of gs) {
+      const h = (j, q) => hash01(g.i * 53 + j, q), tanAt = (k) => { const nn = g.N[k]; return Math.atan2(-nn[0], nn[1]); };
+      const tAt = (f) => g.t0 + g.dur * (1 - Math.pow(1 - f, 1 / 2.2));
+      const P0 = g.P[0], PE = g.P[CLAW_K], aE = tanAt(CLAW_K);
+      inkHit.push({ kind: 'blot', x: P0[0], y: P0[1], r: U * (0.02 + 0.012 * h(0, 300)), t: g.t0 - 0.02, seed: g.i * 7 + 301 });
+      for (let j = 0; j < 7; j++) {
+        const an = aE + (h(j, 302) - 0.5) * 0.3, off = (h(j, 303) - 0.5) * g.wm * 0.22;
+        inkHit.push({ kind: 'streak', x: PE[0] - Math.sin(aE) * off - Math.cos(aE) * U * 0.05, y: PE[1] + Math.cos(aE) * off - Math.sin(aE) * U * 0.05, an,
+          l: U * (0.1 + 0.3 * h(j, 304) * h(j, 304)), w: U * (0.004 + 0.012 * h(j, 305)), t: tAt(1) - 0.02, al: 0.6 + 0.4 * h(j, 306) });
+      }
+      for (let j = 0; j < 18; j++) {
+        const f = 0.05 + 0.9 * (j + h(j, 310)) / 18, k = Math.round(f * CLAW_K), sd = j % 2 ? 1 : -1, nn = g.N[k], hw = 0.5 * g.wm * gashW(f) * 1.3;
+        const an = tanAt(k) + sd * (0.22 + 0.4 * h(j, 311));
+        inkHit.push({ kind: 'streak', x: g.P[k][0] + nn[0] * hw * sd, y: g.P[k][1] + nn[1] * hw * sd, an,
+          l: U * (0.03 + 0.1 * h(j, 312) * h(j, 312)), w: U * (0.003 + 0.009 * h(j, 313)), t: tAt(f), al: 0.55 + 0.45 * h(j, 314) });
+      }
+      for (let j = 0; j < 30; j++) {
+        const f = Math.pow(h(j, 320), 0.6), k = Math.round(f * CLAW_K), sd = h(j, 321) < 0.5 ? 1 : -1;
+        const an = tanAt(k) + sd * (0.12 + 0.95 * h(j, 322) * h(j, 322)), dist = U * (0.07 + 0.36 * h(j, 323) * h(j, 323)) * (0.6 + 0.8 * f);
+        inkHit.push({ kind: 'drop', x: g.P[k][0], y: g.P[k][1], an, dist, r: U * (0.0022 + 0.011 * Math.pow(h(j, 324), 3)), st: 1.3 + 2.2 * h(j, 325), t: tAt(f), seed: g.i * 97 + j });
+      }
     }
     // the eye: one, across the middle of the gashes (only the eye, its lids and the scales round it show through)
     const eye1 = first ? { x: cx + n[0] * U * 0.005, y: cy - U * 0.01, R: U * 0.3 } : null;
@@ -1383,7 +1474,7 @@
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const g of gs) for (const p of g.P) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
     const pad = U * 0.12;
-    return { cx, cy, U, d, n, sp, gs, eyes: first ? [] : eyes, flaps, s, first, chips, eye1,
+    return { cx, cy, U, d, n, sp, gs, eyes: first ? [] : eyes, flaps, s, first, chips, eye1, inkHit,
       bx: (x0 + x1) / 2, by: (y0 + y1) / 2, bw: x1 - x0 + pad * 2, bh: y1 - y0 + pad * 2,
       eyeAt: first ? 2.2 : s * 0.8, sounds: {}, jolts: [] };
   }
@@ -1419,17 +1510,164 @@
     const t = vt - claw.eyeAt;
     if (t < 0) return null;
     if (claw.first) {
-      const near = sm(clamp(t / 0.6)), open = sm(clamp((t - 0.6) / 0.16)) * (1 - 0.85 * sm(clamp((tau - 0.15) / 0.3)));
-      const dart = clamp((t - 0.68) / 0.22), look = 0.42 * (1 - easeBack(dart)) + 0.05 * Math.sin(t * 1.7) * sm(clamp((t - 1.4) / 0.4));
-      // (F5 2026-12-10) the slit narrows from a wide lens to a thin line over 0.35 s, then breathes a little
-      const pw = 0.34 - 0.27 * easeBack((t - 0.95) / 0.35) + 0.012 * Math.sin(t * 2.3) * sm(clamp((t - 1.4) / 0.5)) + 0.02 * press;
+      // (w87, owner 2026-12-12: the eye must really go ぎょろり) 0..0.45 the face comes up, shut; 0.5 the lids snap open
+      // wide (in 0.07 s, past full, then settle) on an eye looking off to one side; 0.66..0.8 the eyeball rolls over the top
+      // to the far side (ぎょろ) and stops there; 1.06..1.17 it snaps round to the viewer, overshooting (ぎろり); 1.2 the
+      // pupil snaps to a slit, the lids lower into a glare and the glint runs (ぎらん); then it stares
+      const near = sm(clamp(t / 0.45));
+      const wide = t < 0.57 ? 0 : 0.3 * Math.exp(-(t - 0.57) / 0.2), glare = sm(clamp((t - 1.2) / 0.12));
+      const open = (sm(clamp((t - 0.5) / 0.07)) * (1 + wide) - 0.2 * glare) * (1 - 0.85 * sm(clamp((tau - 0.15) / 0.3)));
+      const r1 = sm(clamp((t - 0.66) / 0.14)), r2 = t > 1.06 ? easeBack((t - 1.06) / 0.11) : 0, still = sm(clamp((t - 1.35) / 0.3));
+      const look = (-0.62 + 1.24 * r1) * (1 - r2) + 0.02 * Math.sin(t * 1.7) * still;
+      const lookY = (0.3 - 0.75 * Math.sin(Math.PI * r1) - 0.5 * r1) * (1 - r2) + 0.012 * Math.sin(t * 2.9) * still;
+      // the pupil: a wide lens while it searches, a thin slit in 0.1 s as it locks on, then it breathes a little
+      const pw = 0.42 - (t > 1.18 ? 0.35 * easeBack((t - 1.18) / 0.1) : 0) + 0.012 * Math.sin(t * 2.3) * sm(clamp((t - 1.5) / 0.5)) + 0.02 * press;
       const glint = t < 1.2 ? 0 : Math.exp(-(t - 1.2) / 0.3) * sm(clamp((t - 1.2) / 0.04));
+      const lock = t < 1.2 ? 0 : Math.exp(-(t - 1.2) / 0.22);
       const back = tau >= 0 ? sm(clamp(tau / 0.45)) : 0;
-      return { near, open, look, pw, glint, I: (0.75 + 0.25 * open + 0.35 * glint) * (1 - 0.7 * back), z: 1 + 0.5 * near - 0.25 * back };
+      return { near, open, look, lookY, pw, glint, lock, I: (0.75 + 0.25 * Math.min(1, open) + 0.35 * glint) * (1 - 0.7 * back), z: 1 + 0.5 * near - 0.25 * back + 0.07 * lock };
     }
     const on = sm(clamp(t / 0.05));
     return { I: on * (0.6 + 0.4 * Math.exp(-Math.max(0, t - 0.05) / 0.14) + 0.3 * press), ry: 1 - 0.5 * sm(clamp((t - 0.1) / 0.3)) + 0.28 * press,
       star: on * Math.exp(-Math.max(0, t - 0.04) / 0.11) };
+  }
+  // (w87) the hit-stop: the claw's own clock holds for 0.085 s just as the four slashes land (vt 0.80), then runs a little
+  // fast and is level with the opening's clock again by 1.2, so nothing else is delayed and the total length is unchanged
+  const CLAW_HIT = 0.80, CLAW_HOLD = 0.085, CLAW_BACK = 1.2;
+  // (w87h, owner 2026-12-13 "龍がこっちにつっこむとこいらへん" "トランジションは墨つかってなんかかっこいいつなぎに")
+  // the first visit: no head bursting the paper and no charge. As the eye shuts, the black inside the claw marks
+  // bleeds out into the paper (each gash swells, its edge soft, with capillary runs splaying out ahead of it) until
+  // the sheet is solid ink; the room then sweeps that ink away with one big dry brush stroke (main.js inkWipe)
+  const FLOOD = [0.28, 0.85];
+  let floodCv = null, floodG = null, floodN = null, floodT = null;
+  const fh = (a) => { const v = Math.sin(a * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+  function drawFlood(tau) {
+    const k = clamp((tau - FLOOD[0]) / (FLOOD[1] - FLOOD[0]));
+    if (k <= 0) return;
+    const C = claw, U = C.U, far = Math.hypot(W, H), e = Math.pow(k, 1.7), bk = DPR * RK;
+    tf(DPR, 0, 0, DPR, 0, 0);
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = ctx.fillStyle = ctx.shadowColor = 'rgb(12,10,9)';   // (w87i2) warm ink black, not navy
+    const half = U * 0.012 + far * 0.62 * e;          // the swollen gash's half width
+    // the capillary runs: many fine threads that taper as they run ahead of the front into the fibres
+    for (let gi = 0; gi < C.gs.length; gi++) {
+      const P = C.gs[gi].P, n = 44;
+      for (let j = 0; j < n; j++) {
+        const a = fh(gi * 131 + j), ia = Math.min(P.length - 2, Math.floor(a * (P.length - 1))), q = P[ia], q2 = P[ia + 1];
+        let tx = q2[0] - q[0], ty = q2[1] - q[1]; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+        const sd = fh(gi * 173 + j * 7 + 1) < 0.5 ? -1 : 1, sp = (fh(gi * 29 + j * 3 + 2) - 0.5) * 1.1;
+        let dx = -ty * sd + tx * sp, dy = tx * sd + ty * sp; const dl = Math.hypot(dx, dy); dx /= dl; dy /= dl;
+        const L = half * 0.9 + U * (0.03 + 0.2 * Math.pow(fh(gi * 57 + j * 11 + 3), 2)) * Math.min(1, k * 4);
+        const w0 = U * (0.0012 + 0.004 * fh(gi * 67 + j * 5 + 4)) * (1 + 2 * e);
+        // a thin wedge: wide where it leaves the front, a point at its end, a little crooked
+        const x0 = q[0] + dx * half * 0.85, y0 = q[1] + dy * half * 0.85, x1 = q[0] + dx * L, y1 = q[1] + dy * L;
+        if (L <= half * 0.85) continue;
+        const wob = (L - half * 0.85) * 0.25 * (fh(gi * 41 + j) - 0.5), mx = (x0 + x1) / 2 - dy * wob, my = (y0 + y1) / 2 + dx * wob;
+        ctx.globalAlpha = 0.75;
+        ctx.beginPath(); ctx.moveTo(x0 - dy * w0, y0 + dx * w0); ctx.quadraticCurveTo(mx - dy * w0 * 0.4, my + dx * w0 * 0.4, x1, y1);
+        ctx.quadraticCurveTo(mx + dy * w0 * 0.4, my - dx * w0 * 0.4, x0 + dy * w0, y0 - dx * w0); ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    // (w87i, owner 2026-12-13 "その前の画面暗くなるやつはもっと墨感だしてほしい") the gashes swell into the paper as ink
+    // soaking along its fibres, not a blurred shadow: a soft mask of the swollen gashes (half resolution), cut against a
+    // fibre noise so the front is ragged and grainy, a pale-ink halo ahead of it (淡墨), the ink inside uneven
+    // (濃淡, blotches where it pooled) and darkest in a tide line just behind the front
+    {
+      const sc = 2, fw = Math.ceil(W / sc), fhh = Math.ceil(H / sc);
+      if (!floodCv || floodCv.width !== fw || floodCv.height !== fhh) {
+        floodCv = mk(fw, fhh); floodG = floodCv.getContext('2d', { willReadFrequently: true });
+        floodN = new Float32Array(fw * fhh); floodT = new Float32Array(fw * fhh);
+        for (let y = 0; y < fhh; y++) for (let x = 0; x < fw; x++) {
+          const X = x * sc, Y = y * sc, i = y * fw + x;
+          // fibres: streaks in two crossing directions plus a fine grain
+          const f1 = vn2((X * 0.8 + Y * 0.6) / 3, (Y * 0.8 - X * 0.6) / 16, 9301), f2 = vn2((X * 0.5 - Y * 0.87) / 3, (Y * 0.5 + X * 0.87) / 14, 9302);
+          floodN[i] = 0.45 * Math.max(f1, f2) + 0.3 * vn2(X / 1.6, Y / 1.6, 9303) + 0.25 * vn2(X / 7, Y / 7, 9304);
+          floodT[i] = 0.6 * vn2(X / 60, Y / 60, 9305) + 0.4 * vn2(X / 18, Y / 18, 9306);
+        }
+      }
+      const g = floodG;
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, fw, fhh);
+      g.setTransform(1 / sc, 0, 0, 1 / sc, 0, 0); g.lineCap = g.lineJoin = 'round';
+      g.strokeStyle = g.fillStyle = g.shadowColor = '#fff'; g.shadowBlur = (U * 0.03 + far * 0.05 * e) / sc;
+      g.beginPath();   // one path, one blur (a blur per disc cost the frame rate)
+      for (let gi = 0; gi < C.gs.length; gi++) {
+        const P = C.gs[gi].P;
+        // (w87i2: the swollen gashes kept straight ruled edges) each gash is subdivided and pushed sideways by a slow noise,
+        // and drawn as a run of discs whose radius swells and shrinks, so the front bulges and pinches like soaking ink
+        for (let i = 0; i + 1 < P.length; i++) {
+          const a = P[i], b = P[i + 1], sl = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / sl, ny = (b[0] - a[0]) / sl;
+          const ns = Math.max(2, Math.ceil(sl / Math.max(4, half * 0.25)));
+          for (let k2 = 0; k2 < ns; k2++) {
+            const u = (k2 + 0.5) / ns, x = a[0] + (b[0] - a[0]) * u, y = a[1] + (b[1] - a[1]) * u, sd = (i + u) * 0.9;
+            const off = (vn2(sd, gi * 7.3, 9311) - 0.5) * (half * 0.5 + U * 0.02);
+            const r = half * (0.7 + 0.6 * vn2(sd * 1.7, gi * 3.1, 9312));
+            const cx = x + nx * off, cy = y + ny * off, rr = Math.max(1, r); g.moveTo(cx + rr, cy); g.arc(cx, cy, rr, 0, Math.PI * 2);
+          }
+        }
+      }
+      g.fill('nonzero');
+      g.shadowBlur = 0;
+      const im = g.getImageData(0, 0, fw, fhh), d = im.data, N = floodN, T = floodT;
+      const ss = (a0, a1, x) => { x = (x - a0) / (a1 - a0); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); };
+      for (let i = 0, j = 0; i < N.length; i++, j += 4) {
+        const v = d[j + 3] / 255;
+        if (v < 0.04) { d[j + 3] = 0; continue; }
+        // (w87i2, the first pass read as flat navy bands with clean edges) the front wanders in lobes (T) and frays
+        // along the fibres (N); ahead of it only the fibres take the ink (a feathered 滲み, not a grey haze)
+        const vv = v + (N[i] - 0.5) * 0.5 + (T[i] - 0.5) * 0.34;
+        const core = ss(0.5, 0.54, vv), fib = ss(0.28, 0.5, vv) * ss(0.56, 0.72, N[i]) * 0.85;
+        const tide = core * (1 - ss(0.54, 0.7, vv));          // the pooled line just behind the front
+        const tone = core * (1 - tide) * (0.35 + 0.65 * T[i]) * (0.8 + 0.4 * N[i]);   // 濃淡: greyer where the ink thinned
+        const a = Math.max(core, fib);
+        d[j] = 10 + 22 * tone; d[j + 1] = 9 + 20 * tone; d[j + 2] = 8 + 18 * tone; d[j + 3] = 255 * a;
+      }
+      g.setTransform(1, 0, 0, 1, 0, 0); g.putImageData(im, 0, 0);
+      ctx.drawImage(floodCv, 0, 0, W, H);
+    }
+    // the last of the white goes at once: the sheet is solid ink by k = 0.9
+    const all = sm(clamp((k - 0.62) / 0.28));
+    if (all > 0) { ctx.fillStyle = 'rgb(7,6,10)'; ctx.globalAlpha = all; ctx.fillRect(-20, -20, W + 40, H + 40); }   // (the black the room's wipe starts from)
+    ctx.restore();
+    if (k >= 0.92 && !window.__shoBlack) window.__shoBlack = performance.now();
+  }
+  function clawClock(vt) {
+    if (!claw || !claw.first || vt <= CLAW_HIT || vt >= CLAW_BACK) return vt;
+    if (vt < CLAW_HIT + CLAW_HOLD) return CLAW_HIT;
+    return CLAW_HIT + (vt - CLAW_HIT - CLAW_HOLD) * (CLAW_BACK - CLAW_HIT) / (CLAW_BACK - CLAW_HIT - CLAW_HOLD);
+  }
+  // (w87) the thrown ink, on the paper under the slashes
+  function drawInkHit(vt) {
+    const C = claw;
+    ctx.fillStyle = `rgb(${INK})`;
+    for (const q of C.inkHit) {
+      const t = vt - q.t; if (t <= 0) continue;
+      if (q.kind === 'streak') {
+        // a dry-brush stroke: full at the root, running out to a point; it shoots out in 0.06 s
+        const k = 1 - Math.pow(1 - clamp(t / 0.06), 3), l = q.l * k, ca = Math.cos(q.an), sa = Math.sin(q.an), w = q.w * 0.5;
+        ctx.globalAlpha = q.al;
+        ctx.beginPath(); ctx.moveTo(q.x - sa * w, q.y + ca * w); ctx.quadraticCurveTo(q.x + ca * l * 0.5 - sa * w * 0.7, q.y + sa * l * 0.5 + ca * w * 0.7, q.x + ca * l, q.y + sa * l);
+        ctx.quadraticCurveTo(q.x + ca * l * 0.5 + sa * w * 0.7, q.y + sa * l * 0.5 - ca * w * 0.7, q.x + sa * w, q.y - ca * w); ctx.closePath(); ctx.fill();
+      } else if (q.kind === 'drop') {
+        // flung out fast, slowed, then it lies where it lands: stretched along its flight, rounder once it has landed
+        const k = 1 - Math.pow(1 - clamp(t / 0.16), 3), x = q.x + Math.cos(q.an) * q.dist * k, y = q.y + Math.sin(q.an) * q.dist * k;
+        const st = q.st * (1 + 1.5 * (1 - k));
+        ctx.globalAlpha = 0.92;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(q.an); ctx.beginPath(); ctx.ellipse(0, 0, q.r * st, q.r, 0, 0, Math.PI * 2); ctx.fill();
+        if (q.r > C.U * 0.006) { ctx.beginPath(); ctx.moveTo(-q.r * st * 0.6, -q.r * 0.7); ctx.lineTo(-q.r * st * (1.8 + hash01(q.seed, 330)), 0); ctx.lineTo(-q.r * st * 0.6, q.r * 0.7); ctx.closePath(); ctx.fill(); }
+        ctx.restore();
+      } else {
+        const k = sm(clamp(t / 0.08));
+        ctx.globalAlpha = 0.95;
+        ctx.beginPath();
+        for (let j = 0; j < 7; j++) {
+          const an = j / 7 * Math.PI * 2 + hash01(q.seed + j, 331), rr = q.r * k * (0.35 + 0.5 * hash01(q.seed + j, 332)), o = q.r * k * 0.55 * hash01(q.seed + j, 333);
+          ctx.moveTo(q.x + Math.cos(an) * o + rr, q.y + Math.sin(an) * o); ctx.arc(q.x + Math.cos(an) * o, q.y + Math.sin(an) * o, rr, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
   }
   // (5の7 追記) the wind-up: before the rip each claw tip digs into the paper (a dark pit) and the paper goes taut ahead
   // of it (fine creases fanning out along the stroke)
@@ -1522,12 +1760,20 @@
         g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = S * 0.12; g.beginPath();
         g.moveTo(cb * w, sb * 0.78 * w + S * 0.07); g.ellipse(0, S * 0.07, w, w * 0.78, 0, Math.PI * 0.95, Math.PI * 0.05, true); g.stroke();
       });
+      // (w87f, owner "もっと墨龍にして") ink scales: a flat sumi fill (neutral, not reptile brown) and the rim as one
+      // tapered brush crescent (thick in the middle, thin at the ends), pale washi-grey
+      // (w87g, owner 2026-12-13 "まだ墨龍感たりひん") no cut-out crescent: the scale's rim is a dry brush (kasure), a
+      // dozen broken hair strokes of grey ink of uneven length and weight, over a cool sumi body
       for (let j = 0; j < 6; j++) out.lv.push(draw((g) => {
         const L = (j + 0.5) / 6;
-        g.fillStyle = `rgb(${Math.round(9 + 46 * L)},${Math.round(7 + 30 * L)},${Math.round(7 + 16 * L)})`; g.beginPath();
+        g.fillStyle = `rgb(${Math.round(7 + 16 * L)},${Math.round(7 + 15 * L)},${Math.round(8 + 15 * L)})`; g.beginPath();
         g.moveTo(-w, -hh); g.lineTo(-w, 0); g.ellipse(0, 0, w, w * 0.78, 0, Math.PI, 0, true); g.lineTo(w, -hh); g.closePath(); g.fill();
-        g.strokeStyle = `rgba(206,158,86,${0.5 * L})`; g.lineWidth = Math.max(0.8 / px, S * 0.045); g.beginPath();
-        g.moveTo(ca * 0.94 * w, sa * 0.72 * w); g.ellipse(0, 0, w * 0.94, w * 0.72, 0, Math.PI * 0.85, Math.PI * 0.15, true); g.stroke();
+        for (let k = 0; k < 12; k++) {
+          const h1 = hash01(k + j * 17, 260), h2 = hash01(k + j * 17, 261), h3 = hash01(k + j * 17, 262), rk = 0.8 + 0.2 * h1;
+          g.strokeStyle = `rgba(${Math.round(150 + 60 * L)},${Math.round(146 + 56 * L)},${Math.round(136 + 48 * L)},${(0.15 + 0.6 * h3) * L})`;
+          g.lineWidth = S * (0.008 + 0.03 * h2 * h2);
+          g.beginPath(); g.ellipse(0, -S * 0.05 * (1 - rk), w * rk, w * 0.78 * rk, 0, Math.PI * (0.94 - 0.3 * h2), Math.PI * (0.06 + 0.3 * h1), true); g.stroke();
+        }
       }));
     }
     return (scaleSpr[far ? 'far' : 'near'] = out);
@@ -1544,12 +1790,13 @@
       row.length = 0;
       for (let iu = -nu; iu <= nu; iu++) {
         const id = iu - k0, sd = id * 37 + iv * 101;
-        const uu = iu * S + fr + (iv & 1 ? S / 2 : 0) + (hash01(sd, 240) - 0.5) * S * 0.22;
-        const vv = iv * rowH + (hash01(sd, 241) - 0.5) * S * 0.12 + Math.sin(vt * 1.1 + uu / C.U * 7 + iv * 0.4) * S * 0.05;
+        const uu = iu * S + fr + (iv & 1 ? S / 2 : 0) + (hash01(sd, 240) - 0.5) * S * (far ? 0.22 : 0.5);
+        const vv = iv * rowH + (hash01(sd, 241) - 0.5) * S * (far ? 0.12 : 0.34) + Math.sin(vt * 1.1 + uu / C.U * 7 + iv * 0.4) * S * 0.05;
         const x = bx + d0 * uu + p0 * vv, y = by + d1 * uu + p1 * vv;
+        if (x < -S * 2 || y < -S * 2 || x > W + S * 2 || y > H + S * 2) continue;   // (w87) off the screen: not drawn
         const L = light(x, y, uu) * (0.75 + 0.5 * hash01(sd, 242));
         if (L < 0.03) continue;
-        const r = spr.R * f * (0.9 + 0.2 * hash01(sd, 243));
+        const r = spr.R * f * (far ? 0.9 + 0.2 * hash01(sd, 243) : 0.7 + 0.6 * hash01(sd, 243));   // (w87i) near scales loose, not a grid
         row.push(x, y, r, Math.min(NL - 1, Math.floor(L * NL)));
       }
       if (!far) for (let i = 0; i < row.length; i += 4) c.drawImage(spr.shadow, row[i] - row[i + 2], row[i + 1] - row[i + 2], row[i + 2] * 2, row[i + 2] * 2);
@@ -1561,11 +1808,14 @@
   // reflection under the upper lid, one small window highlight, a wet line on the lower lid). The glint (ぎらん) is the
   // sheen running across the eye and the window brightening; no rays, no star, no flare beyond the eye.
   function bigEye(C, E, ox, oy) {
+    // (w87f, owner 2026-12-12 "だいぶほんものの爬虫類みたい…もっと墨龍にして") the eye is painted, not modelled: washi-white
+    // ground washed with ink toward the corners, a flat vermilion iris with a ragged brush ring, a solid ink slit,
+    // tapered brush lids and dry-brush hairs; no gloss, no wet sheen, no window highlight. The glint (E.glint) is a
+    // gold stroke running along the upper lid.
     const R = C.eye1.R * E.z, ry = R * 0.44, x = C.eye1.x + ox, y = C.eye1.y + oy, I = E.I;
     ctx.save(); ctx.translate(x, y); ctx.rotate(-0.06);
-    // the socket: the scales go dark toward the lids
     const so = ctx.createRadialGradient(0, 0, R * 0.6, 0, 0, R * 1.45);
-    so.addColorStop(0, 'rgba(3,2,2,0.9)'); so.addColorStop(1, 'rgba(3,2,2,0)');
+    so.addColorStop(0, 'rgba(3,2,2,0.92)'); so.addColorStop(1, 'rgba(3,2,2,0)');
     ctx.save(); ctx.scale(1, 0.62); ctx.fillStyle = so; ctx.beginPath(); ctx.arc(0, 0, R * 1.45, 0, Math.PI * 2); ctx.fill(); ctx.restore();
     const top = ry * Math.max(0.02, E.open), bot = ry * 0.82 * Math.max(0.02, E.open);
     const upper = () => { ctx.moveTo(-R, ry * 0.06); ctx.bezierCurveTo(-R * 0.5, -top * 1.3, R * 0.45, -top * 1.32, R, -ry * 0.1); };
@@ -1573,61 +1823,93 @@
       ctx.beginPath(); upper();
       ctx.bezierCurveTo(R * 0.5, bot * 1.25, -R * 0.45, bot * 1.28, -R, ry * 0.06); ctx.closePath();
     };
+    const ragged = (cx, cy, r, n, amp, seed) => {   // a circle with a brush-torn edge
+      const pt = (j) => { const a = j / n * Math.PI * 2, rr = r * (1 + amp * (hash01(j % n, seed) - 0.5)); return [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]; };
+      ctx.beginPath();
+      for (let j = 0; j <= n; j++) {   // (w87i) through the midpoints: a soft brush edge, not a polygon
+        const A = pt(j), B = pt(j + 1), mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2;
+        if (j) ctx.quadraticCurveTo(A[0], A[1], mx, my); else ctx.moveTo(mx, my);
+      }
+      ctx.closePath();
+    };
     if (E.open > 0.02) {
       ctx.save(); almond(); ctx.clip();
-      const lx = E.look * R, Ri = ry * 1.12;
-      ctx.fillStyle = 'rgb(30,12,5)'; ctx.fillRect(-R, -ry * 1.5, R * 2, ry * 3);
-      const ig = ctx.createRadialGradient(lx, 0, 0, lx, 0, Ri);
-      ig.addColorStop(0, `rgb(${Math.round(214 + 24 * Math.min(1, I))},${Math.round(150 + 20 * Math.min(1, I))},58)`);
-      ig.addColorStop(0.5, 'rgb(186,108,30)'); ig.addColorStop(0.86, 'rgb(104,48,12)'); ig.addColorStop(1, 'rgb(36,14,5)');
-      ctx.fillStyle = ig; ctx.beginPath(); ctx.arc(lx, 0, Ri, 0, Math.PI * 2); ctx.fill();
-      // soft mottling: dark and pale patches, blurred, a little stretched outward
-      for (let j = 0; j < 26; j++) {
-        const an = hash01(j, 230) * Math.PI * 2, rr = Ri * (0.3 + 0.6 * hash01(j, 231)), sz = Ri * (0.08 + 0.12 * hash01(j, 232));
-        const px = lx + Math.cos(an) * rr, py = Math.sin(an) * rr, dk = j % 3 !== 0;
-        const mg = ctx.createRadialGradient(px, py, 0, px, py, sz);
-        mg.addColorStop(0, dk ? 'rgba(70,26,6,0.35)' : `rgba(250,206,120,${0.16 * Math.min(1, I)})`); mg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = mg; ctx.beginPath(); ctx.ellipse(px, py, sz * 1.6, sz * 0.7, an, 0, Math.PI * 2); ctx.fill();
+      const lx = E.look * R * 0.62, ly = (E.lookY || 0) * ry * 0.42, Ri = ry * 1.08, lk = E.lock || 0;
+      // washi ground, the ink wash pooling toward the corners (flat tones, not a shaded ball)
+      // (w87i, owner 2026-12-13 "目とかその周辺のもまだリアルすぎるから墨龍によせて") the white of the eye is the paper
+      // left bare; the corners are dry brush strokes dragged in from the lids (no rounded, ball-like shading)
+      ctx.fillStyle = 'rgb(214,203,180)'; ctx.fillRect(-R, -ry * 1.5, R * 2, ry * 3);
+      ctx.lineCap = 'round';
+      for (const sd of [-1, 1]) for (let j = 0; j < 16; j++) {
+        const h1 = hash01(j + (sd > 0 ? 40 : 0), 270), h2 = hash01(j + (sd > 0 ? 40 : 0), 271), yy = (j / 15 - 0.5) * ry * 2.2;
+        ctx.strokeStyle = `rgba(16,12,10,${0.2 + 0.45 * h2})`; ctx.lineWidth = ry * (0.04 + 0.1 * h1);
+        ctx.beginPath(); ctx.moveTo(sd * R * 1.02, yy); ctx.lineTo(sd * R * (0.62 - 0.3 * h1 * h2), yy + ry * 0.12 * (h2 - 0.5)); ctx.stroke();
       }
-      // the slit: a lens, black with a soft dark edge; it narrows (E.pw)
-      const pw = Ri * Math.max(0.045, E.pw), ph = Ri * 0.98;
-      const lens = (k) => { ctx.beginPath(); ctx.moveTo(lx, -ph); ctx.bezierCurveTo(lx + pw * k * 1.33, -ph * 0.45, lx + pw * k * 1.33, ph * 0.45, lx, ph);
-        ctx.bezierCurveTo(lx - pw * k * 1.33, ph * 0.45, lx - pw * k * 1.33, -ph * 0.45, lx, -ph); ctx.closePath(); };
-      ctx.fillStyle = 'rgba(40,12,3,0.45)'; lens(2.2); ctx.fill();
-      ctx.fillStyle = 'rgb(4,2,2)'; lens(1); ctx.fill();
-      // the upper lid's shadow on the eye
-      const sg = ctx.createLinearGradient(0, -top * 1.1, 0, top * 0.35);
-      sg.addColorStop(0, 'rgba(0,0,0,0.78)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = sg; ctx.fillRect(-R, -ry * 1.5, R * 2, ry * 1.85);
-      // the wet sheen: a broad soft reflection following the upper lid, a little below it; on the glint a brighter
-      // patch runs along it from left to right
-      const gl = E.glint, run = -R * 0.7 + R * 1.4 * clamp(1 - gl);
-      ctx.save(); ctx.translate(0, top * 0.42 + ry * 0.05); ctx.beginPath(); upper();
-      const wg = ctx.createLinearGradient(-R, 0, R, 0);
-      wg.addColorStop(0, 'rgba(255,242,214,0)'); wg.addColorStop(0.3, 'rgba(255,242,214,0.13)'); wg.addColorStop(0.7, 'rgba(255,242,214,0.1)'); wg.addColorStop(1, 'rgba(255,242,214,0)');
-      ctx.strokeStyle = wg; ctx.lineWidth = ry * 0.16; ctx.stroke();
-      if (gl > 0.02) {
-        const rg = ctx.createRadialGradient(run, -top * 0.9, 0, run, -top * 0.9, R * 0.3);
-        rg.addColorStop(0, `rgba(255,246,224,${0.42 * gl})`); rg.addColorStop(1, 'rgba(255,246,224,0)');
-        ctx.strokeStyle = rg; ctx.lineWidth = ry * 0.2; ctx.beginPath(); upper(); ctx.stroke();
+      ctx.save(); ctx.translate(0, ly);
+      // the ink ring (ragged), the flat vermilion, and a paler wash of vermilion off-centre
+      // (w87g, owner 2026-12-13 "まだ墨龍感たりひん") the vermilion is a wash, not a flat fill: deep at the ink ring and
+      // paling to the middle, its edge bled soft into the ink, mottled with a few darker blots where the pigment pooled
+      ctx.fillStyle = 'rgb(12,8,7)'; ragged(lx, 0, Ri * 1.06, 26, 0.14, 250); ctx.fill();
+      const vr = Math.round(186 + 30 * lk), vg = Math.round(40 + 24 * Math.min(1, I) + 30 * lk);
+      for (let j = 0; j < 5; j++) {   // the bleed: each wash a little off, the edges where they overlap darker
+        const a = hash01(j, 272) * 6.283, o = Ri * 0.06 * hash01(j, 273);
+        ctx.fillStyle = `rgba(${vr},${vg},26,${j ? 0.42 : 0.9})`; ragged(lx + Math.cos(a) * o, Math.sin(a) * o, Ri * (0.86 - 0.08 * j), 18, 0.18, 251 + j * 3); ctx.fill();
       }
+      // an inner ink ring, as in the eyes of painted dragons: one broken brush circle, not a closed line
+      ctx.strokeStyle = 'rgba(26,8,6,0.8)'; ctx.lineWidth = Ri * 0.07; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(lx, 0, Ri * 0.6, 3.6, 3.6 + 4.6); ctx.stroke();
+      for (let j = 0; j < 6; j++) {
+        const a = hash01(j, 257) * Math.PI * 2, rr = Ri * (0.35 + 0.4 * hash01(j, 258));
+        ctx.fillStyle = `rgba(110,18,12,${0.12 + 0.14 * hash01(j, 259)})`;
+        ragged(lx + Math.cos(a) * rr, Math.sin(a) * rr, Ri * (0.12 + 0.14 * hash01(j, 263)), 14, 0.5, 264 + j); ctx.fill();
+      }
+      // (w87g) a round ink pupil, as in a painted dragon (a slit reads as a real reptile); it tightens with E.pw
+      const pr = Ri * (0.2 + 0.5 * Math.max(0.045, E.pw));
+      ctx.fillStyle = 'rgb(6,4,4)'; ragged(lx, 0, pr, 14, 0.24, 266); ctx.fill();
       ctx.restore();
-      // one small window highlight up and left of the pupil, and a wet line along the lower lid
-      const wx = lx - Ri * 0.36, wy = -ry * 0.3, wa = 0.62 + 0.3 * gl;
-      ctx.fillStyle = `rgba(255,250,238,${wa})`; ctx.beginPath(); ctx.ellipse(wx, wy, Ri * (0.075 + 0.02 * gl), Ri * 0.05, -0.35, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = `rgba(255,250,238,${wa * 0.35})`; ctx.beginPath(); ctx.ellipse(wx + Ri * 0.12, wy + Ri * 0.05, Ri * 0.03, Ri * 0.022, -0.35, 0, Math.PI * 2); ctx.fill();
+      // a flat ink shadow under the upper lid (one tone, hard edge)
+      ctx.save(); ctx.translate(0, top * 0.28); ctx.fillStyle = 'rgba(12,8,7,0.5)';
+      ctx.beginPath(); upper(); ctx.lineTo(R, -ry * 1.6); ctx.lineTo(-R, -ry * 1.6); ctx.closePath(); ctx.fill(); ctx.restore();
       ctx.restore();
-      ctx.strokeStyle = `rgba(255,236,200,${0.22 * E.open})`; ctx.lineWidth = Math.max(1, R * 0.008);
-      ctx.beginPath(); ctx.moveTo(-R * 0.8, ry * 0.18); ctx.bezierCurveTo(-R * 0.4, bot * 1.08, R * 0.4, bot * 1.06, R * 0.8, bot * 0.25); ctx.stroke();
     }
-    // the lids: a thick dark upper lid, a thinner lower one, and a faint lit edge on the upper lid
-    // (shut, the lids are only a faint seam: a full-width dark line read as a bar across the gashes)
+    // the lids: brush strokes, thick in the middle and tapering to the corners
     ctx.globalAlpha = 0.15 + 0.85 * sm(clamp(E.open * 4));
-    ctx.strokeStyle = 'rgb(4,3,3)'; ctx.lineWidth = Math.max(2, R * 0.045); almond(); ctx.stroke();
-    ctx.lineWidth = Math.max(2, R * 0.075); ctx.beginPath(); upper(); ctx.stroke();
+    const lw = Math.max(2, R * 0.1);
+    ctx.fillStyle = 'rgb(6,4,4)';
+    ctx.beginPath(); ctx.moveTo(-R * 1.08, ry * 0.1);
+    ctx.bezierCurveTo(-R * 0.5, -top * 1.3 - lw, R * 0.45, -top * 1.32 - lw * 1.1, R * 1.1, -ry * 0.16);
+    ctx.bezierCurveTo(R * 0.45, -top * 1.32 + lw * 0.2, -R * 0.5, -top * 1.3 + lw * 0.2, -R * 1.08, ry * 0.1); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-R * 0.98, ry * 0.08);
+    ctx.bezierCurveTo(-R * 0.45, bot * 1.28 + lw * 0.45, R * 0.5, bot * 1.25 + lw * 0.4, R * 0.98, -ry * 0.1);
+    ctx.bezierCurveTo(R * 0.5, bot * 1.25 - lw * 0.05, -R * 0.45, bot * 1.28 - lw * 0.05, -R * 0.98, ry * 0.08); ctx.fill();
+    // (w87i) kasure along the lids: broken hair strokes that leave paper showing through at the lid's edge
+    ctx.lineCap = 'round';
+    for (let j = 0; j < 22; j++) {
+      const h1 = hash01(j, 274), h2 = hash01(j, 275), up = j < 13, u0 = -0.95 + 1.9 * h1, u1 = Math.min(1.05, u0 + 0.25 + 0.5 * h2);
+      const yOf = (u) => up ? -(top * 1.3 + lw * (0.6 + 0.9 * h2)) * (1 - u * u) - ry * 0.05 * u : (bot * 1.25 + lw * (0.5 + 0.7 * h2)) * (1 - u * u);
+      ctx.strokeStyle = `rgba(8,6,5,${0.35 + 0.5 * h2})`; ctx.lineWidth = Math.max(1, lw * (0.12 + 0.3 * h1));
+      ctx.beginPath(); ctx.moveTo(R * u0, yOf(u0)); ctx.quadraticCurveTo(R * (u0 + u1) / 2, yOf((u0 + u1) / 2) * 1.04, R * u1, yOf(u1)); ctx.stroke();
+    }
+    // dry-brush hairs off the outer corner
+    ctx.strokeStyle = 'rgba(8,6,5,0.8)'; ctx.lineCap = 'round';
+    for (let j = 0; j < 7; j++) {
+      const t0 = hash01(j, 256);
+      ctx.lineWidth = Math.max(1, R * (0.012 + 0.018 * t0));
+      ctx.beginPath(); ctx.moveTo(R * (0.95 + 0.05 * t0), -ry * (0.1 + 0.15 * j / 7));
+      ctx.quadraticCurveTo(R * (1.2 + 0.1 * t0), -ry * (0.3 + 0.2 * j / 7), R * (1.32 + 0.18 * t0), -ry * (0.25 + 0.45 * j / 7)); ctx.stroke();
+    }
     ctx.globalAlpha = 1;
-    ctx.save(); ctx.translate(0, -R * 0.045); ctx.strokeStyle = `rgba(214,166,96,${0.22 * I * E.open})`; ctx.lineWidth = Math.max(1, R * 0.01);
-    ctx.beginPath(); upper(); ctx.stroke(); ctx.restore();
+    // the glint: a gold stroke running along the upper lid; at rest only a faint old-gold edge
+    const gl = E.glint || 0;
+    ctx.save(); ctx.translate(0, -R * 0.06);
+    ctx.strokeStyle = `rgba(206,160,80,${(0.25 * I) * E.open})`; ctx.lineWidth = Math.max(1, R * 0.012);
+    ctx.beginPath(); upper(); ctx.stroke();
+    if (gl > 0.02) {
+      const run = -R + R * 2 * clamp(1 - gl), g2 = ctx.createLinearGradient(run - R * 0.5, 0, run + R * 0.5, 0);
+      g2.addColorStop(0, 'rgba(230,186,96,0)'); g2.addColorStop(0.5, `rgba(240,200,110,${0.9 * gl * E.open})`); g2.addColorStop(1, 'rgba(230,186,96,0)');
+      ctx.strokeStyle = g2; ctx.lineWidth = Math.max(1.5, R * 0.03); ctx.beginPath(); upper(); ctx.stroke();
+    }
+    ctx.restore();
     ctx.restore();
   }
   // the paper's reaction is driven from frame(): jolts (real s, px) on the rip, the glint and the breakthrough
@@ -1635,7 +1917,7 @@
     const C = claw, U = C.U;
     tf(DPR, 0, 0, DPR, 0, 0);
     ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    if (C.first) drawTension(vt);
+    if (C.first) { drawTension(vt); drawInkHit(vt); }
     // 1. the paper sinks a little round each gash (a soft shadow on the paper, from the depth behind)
     ctx.beginPath(); let any = false;
     for (const g of C.gs) any = gashPath(ctx, g, vt, press) || any;
@@ -1669,8 +1951,42 @@
         const dc = Math.hypot(x - C.cx, y - C.cy) / U, de = Math.hypot((x - ex) / 1.4, y - ey) / eR;
         return (0.14 + 0.08 * near) * Math.exp(-dc * dc / 0.12) + 0.32 * band(uu) * Math.exp(-dc * dc / 0.2) + 0.75 * eo * Math.exp(-de * de / 1.6);
       };
-      bodyScales(c, C, U * 0.02, drift[0] * 0.3, drift[1] * 0.3, vt, 0.08, (x, y, uu) => 0.5 * (1 - 0.6 * near) * Math.exp(-Math.pow(Math.hypot(x - C.cx, y - C.cy) / U, 2) / 0.15) * (0.5 + band(uu)), true, k * q);
-      bodyScales(c, C, U * 0.05 * z, ox, oy, vt, 0.22, lightNear, false, k * q);
+      // (w87j, owner "まだ最初鱗見えてる…もっと抽象的でええよ") no scales: the body is only big soft pools of grey ink,
+      // overlapping and drifting slowly along it, lit like before; the dry-brush sweeps below give it its grain
+      {
+        const d0 = C.d[0], d1 = C.d[1], p0 = -d1, p1 = d0, roll = (vt * 0.012 * U) % (U * 1.6);
+        for (let i = 0; i < 16; i++) {
+          const h1 = hash01(i, 280), h2 = hash01(i, 281), h3 = hash01(i, 282);
+          let u0 = (h2 - 0.5) * U * 1.6 + roll; if (u0 > U * 0.8) u0 -= U * 1.6;
+          const vv = (h1 - 0.5) * U * 0.8 + Math.sin(vt * 0.6 + i) * U * 0.01;
+          const x = C.bx + ox + d0 * u0 + p0 * vv, y = C.by + oy + d1 * u0 + p1 * vv, r = U * (0.08 + 0.12 * h3) * z;
+          const Lt = Math.min(1, lightNear(x, y, u0) * 1.3);
+          if (Lt < 0.03) continue;
+          const v = Math.round(10 + 34 * Lt), gw = c.createRadialGradient(x, y, 0, x, y, r);
+          gw.addColorStop(0, `rgba(${v},${v},${v + 2},${0.75 * Lt + 0.1})`); gw.addColorStop(0.6, `rgba(${v},${v},${v + 2},${0.35 * Lt})`); gw.addColorStop(1, `rgba(${v},${v},${v + 2},0)`);
+          c.save(); c.translate(x, y); c.rotate(Math.atan2(d1, d0)); c.scale(1.8, 1); c.translate(-x, -y);
+          c.fillStyle = gw; c.fillRect(x - r, y - r, r * 2, r * 2); c.restore();
+        }
+      }
+      // (w87g, owner "まだ墨龍感たりひん") the body painted over: long dry-brush sweeps along the body, each a bundle of
+      // broken bristle lines in grey ink, lit like the scales
+      {
+        const d0 = C.d[0], d1 = C.d[1], p0 = -d1, p1 = d0, Sb = U * 0.05 * z, roll = (vt * 0.22 * Sb) % (U * 0.5);
+        for (let i = 0; i < 14; i++) {
+          const h1 = hash01(i, 270), h2 = hash01(i, 271), h3 = hash01(i, 272);
+          const vv = (h1 - 0.5) * U * 0.9, u0 = (h2 - 0.5) * U * 1.2 + roll - U * 0.25, len = U * (0.25 + 0.35 * h3), bend = (h3 - 0.5) * U * 0.12;
+          const x0 = C.bx + ox + d0 * u0 + p0 * vv, y0 = C.by + oy + d1 * u0 + p1 * vv;
+          const Lt = lightNear(x0 + d0 * len * 0.5, y0 + d1 * len * 0.5, u0);
+          if (Lt < 0.04) continue;
+          for (let k2 = 0; k2 < 9; k2++) {
+            const hb = hash01(i * 13 + k2, 273), off = (k2 - 4) * Sb * 0.09, cut = 0.55 + 0.45 * hb;
+            c.strokeStyle = `rgba(178,172,160,${Math.min(0.55, Lt * (0.25 + 0.5 * hb))})`; c.lineWidth = Sb * (0.02 + 0.05 * hb);
+            c.beginPath(); c.moveTo(x0 + p0 * off, y0 + p1 * off);
+            c.quadraticCurveTo(x0 + d0 * len * 0.5 * cut + p0 * (off + bend), y0 + d1 * len * 0.5 * cut + p1 * (off + bend), x0 + d0 * len * cut + p0 * off * 0.4, y0 + d1 * len * cut + p1 * off * 0.4);
+            c.stroke();
+          }
+        }
+      }
       // the dark closes in: depth falls away from the middle
       const vg = c.createRadialGradient(C.cx, C.cy, U * 0.12, C.cx, C.cy, U * 0.62);
       vg.addColorStop(0, 'rgba(3,2,3,0)'); vg.addColorStop(1, 'rgba(3,2,3,0.85)');
@@ -1714,7 +2030,8 @@
     }
     ctx.restore();
     // 3. the torn edges on the paper: a soaked dark lip and white fibres standing out
-    ctx.strokeStyle = `rgba(${INK},0.55)`; ctx.lineWidth = Math.max(1, U * 0.0022);
+    // (w87) first visit: a heavier soaked lip of ink along the torn edges
+    ctx.strokeStyle = `rgba(${INK},${C.first ? 0.9 : 0.55})`; ctx.lineWidth = Math.max(1, U * (C.first ? 0.0055 : 0.0022));
     ctx.beginPath(); for (const g of C.gs) gashPath(ctx, g, vt, press); ctx.stroke();
     ctx.strokeStyle = 'rgba(252,248,236,0.6)'; ctx.lineWidth = Math.max(0.6, U * 0.0008); ctx.beginPath();
     for (const g of C.gs) for (let k = 1; k < CLAW_K; k++) {
@@ -1981,15 +2298,17 @@
       else if (now - tGo > 0.3) vortexC = provW;
     }
     const vt = lifted ? now - tGo : -1;
-    if (lifted && vortexC && !claw && VORTEX > 0.3) { const c = toScreen(vortexC[0], vortexC[1]); claw = makeClaw(c[0], c[1], VORTEX / 2); }
+    if (lifted && vortexC && !claw && VORTEX > 0.3) { const c = toScreen(vortexC[0], vortexC[1]); claw = makeClaw(c[0], c[1], 2.25); }   // (w87h) the claw's own pace stays as it was (it was VORTEX / 2 at 4.5)
     const tau0 = flow ? now - flow.enterSim : -1;
     // the claw's moments: the rip, the eyes, the lightning (each once; sound and a jolt of the paper)
     if (claw) {
       const S = claw.sounds, ev1 = (k, on, amp, fx) => { if (!S[k] && on) { S[k] = 1; if (fx) sfx(fx); if (amp) claw.jolts.push([real, amp]); } };
       // (5の7 追記) no lightning and no thunder; the first visit's eye glints (ぎらん) 1.2 s after it starts to stir
       ev1('rip', vt >= claw.gs[0].t0, claw.first ? 10 : 7, claw.first ? 'rip2' : 'rip');
-      if (claw.first) ev1('eye', vt >= claw.eyeAt + 1.2, 1.5, 'giran');
-      else ev1('eye', vt >= claw.eyeAt + 0.02, 0, 'kiran');
+      // (w87) the hit: a second, harder jolt as the four slashes land and the claw's clock holds
+      if (claw.first) ev1('hit', vt >= CLAW_HIT, 24, null);
+      // (w87e, owner 2026-12-12 "ぴこんって効果音やめろってゆったよな") the eye makes no sound (no ぎらん/きらん chime): only the jolt
+      if (claw.first) ev1('eye', vt >= claw.eyeAt + 1.2, 4, null);
     }
     // the head pushing at the paper from behind: 0 until the room is entered, 1 as it breaks through
     const press = claw && flow ? sm(clamp(tau0 / (claw.first ? 1.0 : 1.3))) : 0;
@@ -2009,7 +2328,9 @@
       if (bul > 0.001) cv.style.transformOrigin = `${lastHead.cx}px ${lastHead.cy}px`;
       const tr = a > 0.4 ? `translate(${((Math.random() - 0.5) * 2 * a).toFixed(1)}px,${((Math.random() - 0.5) * 2 * a).toFixed(1)}px)` : '';
       // the shake must never pull an edge of the paper into view (dark strips at the sides): grow it by the shake's reach
-      const cov = tr ? 1 + 2.2 * a / Math.min(W, H) : 1, scl = cov * (1 + bul);
+      // (w87) the hit punches the paper toward us for a moment (a zoom that decays in ~0.25 s)
+      const hitQ = claw && claw.first ? vt - CLAW_HIT : -1, hitZ = hitQ > 0 && hitQ < 0.6 ? 0.05 * Math.exp(-hitQ * 11) : 0;
+      const cov = tr ? 1 + 2.2 * a / Math.min(W, H) : 1, scl = cov * (1 + bul) * (1 + hitZ);
       cv.style.transform = (tr + (scl > 1.0001 ? ` scale(${scl.toFixed(4)})` : '')).trim();
     }
 
@@ -2033,11 +2354,11 @@
     // composite. Once the water opens, the paper is drawn only outside the opening (clipped), so the cost shrinks as it grows
     // (the room's own clock: its head is close by ~1.3; a fallback on ours in case that clock never runs)
     const rT = (window.__ryu && window.__ryu.intro && window.__ryu.intro.t) || 0;
-    if (flow && flow.mouth && tau >= 0 && flow.tearAt == null && (rT >= (window.__tearRT ?? (claw && claw.first ? 1.0 : 1.28)) || tau > (claw && claw.first ? 1.4 : 1.6))) {
+    if (flow && flow.mouth && tau >= 0 && flow.tearAt == null && !(claw && claw.first) && (rT >= (window.__tearRT ?? (claw && claw.first ? 1.0 : 1.28)) || tau > (claw && claw.first ? 1.4 : 1.6))) {
       flow.tearAt = tau; quakeAt = real;
       // (5の7) the strips of paper between the claw marks are what the head bursts out: keep last frame's paper (glyph,
       // claw marks and all) to cut them from
-      if (claw) { const sn = document.createElement('canvas'); sn.width = cv.width; sn.height = cv.height; sn.getContext('2d').drawImage(cv, 0, 0); claw.snap = sn; claw.strips = makeStrips(vt, press); }
+      if (claw) { const sn = document.createElement('canvas'); sn.width = cv.width; sn.height = cv.height; sn.getContext('2d').drawImage(cv, 0, 0); claw.snap = sn; claw.strips = makeStrips(clawClock(vt), press); }
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
@@ -2105,21 +2426,24 @@
         ctx.drawImage(ocv, 0, 0, W, H);
         ctx.globalCompositeOperation = 'source-over';
       }
-      if (claw) drawClaw(vt, tau, press);
+      if (claw) drawClaw(clawClock(vt), tau, press);
       // the flaps stay on the paper (inside its clip) until the head tears them off, then fly over everything
-      if (claw && tt < 0) drawFlaps(vt, tau, press, tt);
+      if (claw && tt < 0) drawFlaps(clawClock(vt), tau, press, tt);
       if (tear) drawTearRim(tear);
       ctx.restore();
     }
     if (claw && claw.strips) drawStrips(tt);
-    if (claw && tt >= 0) drawFlaps(vt, tau, press, tt);
+    if (claw && tt >= 0) drawFlaps(clawClock(vt), tau, press, tt);
     if (tt >= 0) drawDebris(tt);
+    if (claw && claw.first && flow) drawFlood(tau);
     // (5の7) with the claw the letter stays on the paper: no ink is drawn off it into the water (that left a smoke column and grey wedges)
     if (!M && !claw) { tf(sc, 0, 0, sc, e, f); drawParts(ctx, holeR, aimS, dt); }
     log.frames.push([Math.round(nowMs), +now.toFixed(3), cursor, window.__sho.phase]);
     if (log.frames.length > 4000) log.frames.shift();
 
-    if (flow && tau >= flow.B + 1.1) { finish(false); return; }
+    // (w87h) once the flood has covered the sheet and the room has its own black up behind, the paper goes at once
+    if (claw && claw.first && flow && tau >= FLOOD[1] && window.__ryuInkBlack) { finish(false); return; }
+    if (flow && tau >= flow.B + 1.1 + (claw && claw.first ? 1.5 : 0)) { finish(false); return; }
     requestAnimationFrame(frame);
   }
 
