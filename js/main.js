@@ -127,6 +127,21 @@ async function boot() {
   // pass run over every pixel): DQ.k scales the pixel ratio down while the frame rate stays low, and back up when there is room
   // to spare (see dqStep). Never below DQ.min of a CSS pixel
   const DQ = { k: 1, min: 0.6, n: 0, t: 0, lo: 0, hi: 0, cool: 0 };
+  // (w90, owner 2026-12-13 "落ち着いた画質を覚える" -> "別のやり方を試す") the ratio DQ settled on is kept between visits, as a
+  // pixel count. A visit still starts at the full ratio (a device fast enough there never steps at all, as before); its first
+  // step down goes straight to the kept ratio instead of x0.8 at a time, so the climb down takes one step, not several
+  const DQ_KEY = 'ryu-dq';
+  const dqCap = () => Math.min(window.devicePixelRatio || 1, innerWidth < 768 ? 1.5 : 1.75);
+  // only the room before the finale is kept: the finale is heavier, and a ratio stepped down for it would start the next
+  // visit's room blurrier than it needs to be (it would climb back, but slowly)
+  const dqSave = () => { if (orb.grabT >= 0) return; try { const c = dqCap(); localStorage.setItem(DQ_KEY, JSON.stringify({ px: innerWidth * innerHeight * (c * DQ.k) ** 2 })); } catch (e) { /* storage off */ } };
+  try {
+    const s = JSON.parse(localStorage.getItem(DQ_KEY) || 'null'), c = dqCap();
+    // kept only as the target of the first step down, never under the DQ.min floor (kenshou 2026-12-13 A); starting below
+    // full would let a device in the 45-57 fps band settle somewhere other than before (kenshou C, D, F)
+    if (s && s.px > 0) DQ.back = Math.min(1, Math.max(DQ.min / c, Math.sqrt(s.px / (innerWidth * innerHeight)) / c));
+    if (!(DQ.k > 0)) DQ.k = 1;
+  } catch (e) { DQ.k = 1; }
   const capDpr = () => { const c = Math.min(window.devicePixelRatio || 1, innerWidth < 768 ? 1.5 : 1.75); return Math.max(Math.min(c, DQ.min), c * DQ.k); };
   renderer.setPixelRatio(capDpr());
   renderer.setSize(innerWidth, innerHeight, false);
@@ -6219,19 +6234,20 @@ async function boot() {
       if (!fell && f < DQ.chk.f * 1.08) {
         DQ.fails = DQ.floorK === DQ.chk.k ? (DQ.fails || 0) + 1 : 1; DQ.floorK = DQ.chk.k;
         DQ.floor = DQ.chk.k; DQ.floorT = DQ.fails >= 2 ? Infinity : 60;
-        DQ.k = DQ.chk.k; DQ.chk = null; DQ.lo = 0; DQ.hi = 0; DQ.skip = true; resize(); return;
+        DQ.k = DQ.chk.k; DQ.chk = null; DQ.lo = 0; DQ.hi = 0; DQ.skip = true; resize(); dqSave(); return;
       }
-      DQ.chk = null;
+      DQ.chk = null; dqSave();   // the step down held its 8 %: kept now (kenshou 2026-12-13 B)
     }
     DQ.lo = f < 45 ? DQ.lo + 1 : 0; DQ.hi = f > 57 ? DQ.hi + 1 : 0;
     let k = DQ.k;
     if (DQ.lo >= 2 && c * k > DQ.min + 1e-3 && k > (DQ.floor || 0) + 1e-3) {
-      const k1 = Math.max(DQ.min / c, k * 0.8);
+      // the first step down of a visit lands on the kept ratio when that is lower than x0.8 (w90)
+      const k1 = Math.max(DQ.min / c, Math.min(k * 0.8, DQ.back || Infinity)); DQ.back = 0;
       // a clamped last step that takes off under 15 % of the pixels cannot show 8 %: it is not judged
       DQ.chk = (k1 / k) ** 2 < 0.85 ? { k, f } : null; k = k1; DQ.cool = 8;
     }
     else if (DQ.hi >= 3 && k < 1 && DQ.cool <= 0) k = Math.min(1, k * 1.15);
-    if (k !== DQ.k) { DQ.k = k; DQ.lo = 0; DQ.hi = 0; DQ.skip = true; resize(); }
+    if (k !== DQ.k) { DQ.k = k; DQ.lo = 0; DQ.hi = 0; DQ.skip = true; resize(); if (!DQ.chk) dqSave(); }   // a step still under its 8 % check is kept only once it passes
   }
   let rt = 0;
   addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(resize, 100); });
