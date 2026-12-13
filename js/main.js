@@ -2533,12 +2533,21 @@ async function boot() {
         }`,
     });
     P.dep = new THREE.ShaderMaterial({
-      colorWrite: false, uniforms: { tInk: { value: P.ink.texture }, uRes: P.mat.uniforms.uRes },
+      colorWrite: false, uniforms: { tInk: { value: P.ink.texture }, uRes: P.mat.uniforms.uRes, uPaperK: U.uPaperK },
       vertexShader: VS,
       fragmentShader: /* glsl */`
         uniform sampler2D tInk; uniform vec2 uRes; varying vec2 vPr;
         ${DEPTH}
-        void main() { vec4 c = textureLod(tInk, gl_FragCoord.xy / uRes, 0.0); if (c.a < 0.5) discard; gl_FragColor = vec4(0.0); gl_FragDepth = toDepth(c.b / c.a); }`,
+        uniform float uPaperK;
+        // (w89, owner 2026-12-13 "龍が透けてる") on paper the body's thin strokes leave gaps, and what lies behind it (a lantern)
+        // showed through them: there the depth is laid over the whole form, its gaps filled from a blurred cover
+        void main() {
+          vec2 uv = gl_FragCoord.xy / uRes; vec4 c = textureLod(tInk, uv, 0.0);
+          if (c.a >= 0.5) { gl_FragColor = vec4(0.0); gl_FragDepth = toDepth(c.b / c.a); return; }
+          vec4 s = textureLod(tInk, uv, 2.0);
+          if (uPaperK < 0.5 || s.a < 0.22) discard;
+          gl_FragColor = vec4(0.0); gl_FragDepth = toDepth(s.b / s.a);
+        }`,
     });
     P.q = [new THREE.Mesh(tri, P.mat), new THREE.Mesh(tri, P.dep)];
     P.q.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = 1 + i; m.visible = false; m.layers.set(2); scene.add(m); });
@@ -2603,10 +2612,10 @@ async function boot() {
       uniforms: { tScene: { value: R.rt.texture }, tInkP: { value: R.ink.texture }, uPaperRes: U.uPaperRes, uT: U.uTime, uPx: U.uPx, uPaperK: U.uPaperK, uPaperC: U.uPaperC,
         uInvVP: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uFew: { value: small ? -0.05 : 0 },
         uMoonP: { value: 0 }, uMoonDirP: sky.material.uniforms.uMoonDir, uMoonBigP: sky.material.uniforms.uMoonBig,
-        uMoonTexP: sky.material.uniforms.uMoonTex, uSplA: { value: -1 }, uMoonT: { value: -1 }, uBg: { value: 0 }, uRingK: { value: 0 }, uCov: { value: 0 }, uSplC: { value: new THREE.Vector2(0.5, 0.5) }, uSplB: { value: -1 }, uSplH: { value: new THREE.Vector2(0.5, 0.6) } },   // (w87b) the moon's face as a wash; the ink thrown on the glass
+        uMoonTexP: sky.material.uniforms.uMoonTex, uSplA: { value: -1 }, uMoonT: { value: -1 }, uBg: { value: 0 }, uRingK: { value: 0 }, uCov: { value: 0 }, uSplC: { value: new THREE.Vector2(0.5, 0.5) }, uSplB: { value: -1 }, uSplH: { value: new THREE.Vector2(0.5, 0.6) }, tForm: { value: null }, uFormK: { value: 0 } },   // (w87b) the moon's face as a wash; the ink thrown on the glass
       vertexShader: /* glsl */`void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */`
-        uniform sampler2D tScene; uniform sampler2D tInkP; uniform vec2 uPaperRes; uniform float uT; uniform float uPx; uniform mat4 uInvVP; uniform vec3 uCam; uniform float uFew;
+        uniform sampler2D tScene; uniform sampler2D tInkP; uniform sampler2D tForm; uniform float uFormK; uniform vec2 uPaperRes; uniform float uT; uniform float uPx; uniform mat4 uInvVP; uniform vec3 uCam; uniform float uFew;
         uniform float uMoonP; uniform vec3 uMoonDirP; uniform float uMoonBigP; uniform sampler2D uMoonTexP; uniform float uSplA; uniform float uMoonT; uniform float uBg; uniform float uRingK; uniform float uCov; uniform vec2 uSplC; uniform float uSplB; uniform vec2 uSplH;
         float sH(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
         ${INK_GLSL}
@@ -2741,6 +2750,9 @@ async function boot() {
             // pale washes let the moon's seas, craters and rim show through and the body read as a haze behind the disc. Where the
             // body lies, the moon keeps only its white: the dragon stands solid in front of it
             float mocc = smoothstep(0.1, 0.3, dot(texture2D(tInkP, uv).rgb, vec3(0.3333)));
+            // (w89, owner 2026-12-13 "叫びに行くときに月の裏にとんでいってる", still in a large window) far off the body is thin strokes
+            // with gaps, and the seas showed through them: the whole form (its gaps filled from a blurred cover) holds them back
+            mocc = max(mocc, uFormK * smoothstep(0.12, 0.3, textureLod(tForm, uv, 2.0).a));
             if (disc > 0.0) {
               float mz = sqrt(max(0.0, 1.0 - dot(mq, mq)));
               vec2 muv = vec2(0.5 + atan(mq.x, max(mz, 1e-4)) / 6.2831853, 0.5 + asin(clamp(mq.y, -1.0, 1.0)) / 3.1415927);
@@ -2872,13 +2884,16 @@ async function boot() {
     const lay = R.k > 0 ? 2 : 0;
     if (M.grp && lay !== R.lay) { R.lay = lay; M.grp.traverse((o) => o.layers.set(lay));
       for (const o of [trailPts, AUR.pts]) if (o) o.layers.set(lay); }   // (w86) nor of the ink puffs (negatives would punch black into the mirror)
-    if (R.k <= 0) { U.uPaperRT.value = 0; renderer.render(scene, camera); return; }
+    if (R.k <= 0) { if (M.post) M.post.q[1].renderOrder = 2; U.uPaperRT.value = 0; renderer.render(scene, camera); return; }
     if (!R.rt) paperMake();
     renderer.getDrawingBufferSize(_v2p);
     if (_v2p.x !== R.sz.x || _v2p.y !== R.sz.y) { R.sz.copy(_v2p); R.rt.setSize(_v2p.x, _v2p.y); R.ink.setSize(_v2p.x, _v2p.y); }
+    // (w89) on paper the body's depth goes down before the lanterns and the water, so what is behind it is not drawn through its gaps
+    if (M.post) M.post.q[1].renderOrder = -1;
     U.uPaperRes.value.copy(_v2p); U.uPaperC.value.z = camera.aspect;
     U.uPaperRT.value = 1;
     const P = M.post, show = !!(P && M.grp && M.grp.visible), prevA = renderer.getClearAlpha(); renderer.getClearColor(_colp);
+    R.mat.uniforms.tForm.value = show ? P.ink.texture : null; R.mat.uniforms.uFormK.value = show ? 1 : 0;
     try {
       renderer.setClearColor(0x000000, 0);
       renderer.setRenderTarget(R.ink); renderer.clear();
