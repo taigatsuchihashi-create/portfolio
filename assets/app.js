@@ -282,6 +282,8 @@ window.YU_PATH={"W":1600,"H":1355,"s":[{"w":120.1,"p":[[513.0,122.7],[521.9,124.
         // 書き終えたら、どの画にも届かなかった飛び散りも薄く浮かぶ
         wCx.globalCompositeOperation = 'source-over';
         if(tt > tEnd){ wCx.globalAlpha = Math.min(1, (tt - tEnd) / 0.35); wCx.drawImage(spl, 0, 0, Wc, Hc); wCx.globalAlpha = 1; }
+        // 筆が届かなかった細部（書き始めの端など）も書き終えたら型を広げて浮かべる：絵と入れ替わる瞬間に足されないように（濃さは絵と同じまま）
+        if(tt > tEnd){ wMx.globalAlpha = Math.min(1, (tt - tEnd) / 0.35); wMx.fillRect(0, 0, Wc, Hc); wMx.globalAlpha = 1; }
         wMx.globalCompositeOperation = 'source-in'; wMx.drawImage(body, 0, 0, Wc, Hc); wMx.globalCompositeOperation = 'source-over';
         wCx.drawImage(wMk, 0, 0);
         if(tt >= tSeal && !sho.classList.contains('sealed')) stamp();
