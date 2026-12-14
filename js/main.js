@@ -2215,7 +2215,11 @@ async function boot() {
   // texture washed down to a few tones, flow coordinates along the body in uv1, eye / fur-tip masks in uv2). It is loaded
   // after boot and only ever drawn in the room (shapeK > 0): its joints ride the same spine (Pd, body.T/N) and head pose
   // as the procedural dragon, which is hidden while the model is up. If the file does not load, the procedural dragon stays.
-  const INKM = { grp: null, k: 0, on: false, sc: 1, bones: [], inv: [], rad: [], len: 77, eyeR: [], eyeW: [new THREE.Vector3(), new THREE.Vector3()], glows: [],
+  // (w93c, owner "目もぜんぜんたりへんおーら") the eye fire and its streak are drawn after the paper pass, over everything: inside the
+  // room they were repainted with it into a faint pink wash (measured w93_wh g). Lanterns nearer the lens hide them by hand (eyeFxOcc)
+  const EYEFX = new THREE.Scene();
+  function eyeFxDraw() { if (!EYEFX.children.some((o) => o.visible)) return; const ac = renderer.autoClear; renderer.autoClear = false; try { renderer.render(EYEFX, camera); } finally { renderer.autoClear = ac; } }
+  const INKM = { halos: [], auras: [], eyeTr: null, grp: null, k: 0, on: false, sc: 1, bones: [], inv: [], rad: [], len: 77, eyeR: [], eyeW: [new THREE.Vector3(), new THREE.Vector3()], glows: [],
     handR: [], handS: [], handW: [new THREE.Vector3(), new THREE.Vector3()], tr: [{}, {}, {}, {}], acc: 0, uK: { value: 0 }, uMode: { value: 0 }, post: null, pass: false, m0: new THREE.Matrix4(), m1: new THREE.Matrix4(), one: new THREE.Vector3(), q: new THREE.Quaternion() };
   const INK_GLSL = /* glsl */`
     float nH(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -2330,51 +2334,8 @@ async function boot() {
     });
     return [bodyM, furM];
   }
-  // (w86) the dragon's whiskers: two long brush strokes from the snout that trail behind the head's movement.
-  // Ribbons turned to the camera, drawn with the model (as data for the painted pass).
-  const WH = { FX: 1.6, SX: 0.55, UY: -0.5, LEN: 7, WID: small ? 0.14 : 0.09 };   // in head widths (the distance between the eyes)
-  function inkWhiskersMake() {
-    const n = 18, g = new THREE.BufferGeometry(), pos = new Float32Array(2 * n * 6), tt = new Float32Array(2 * n * 2), idx = [];
-    for (let w = 0; w < 2; w++) for (let i = 0; i < n; i++) { const b = (w * n + i) * 2; tt[b] = tt[b + 1] = i / (n - 1);
-      if (i < n - 1) idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('aT', new THREE.BufferAttribute(tt, 1)); g.setIndex(idx);
-    const m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uMode: INKM.uMode, uK: INKM.uK },
-      vertexShader: /* glsl */`attribute float aT; varying float vT; varying float vVz;
-        void main() { vT = aT; vec4 mv = viewMatrix * vec4(position, 1.0); vVz = -mv.z; gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: /* glsl */`uniform float uMode; uniform float uK; varying float vT; varying float vVz;
-        void main() { if (uMode > 1.5 || uK < 0.3 + vT * 0.5) discard;
-          if (uMode > 0.5) { gl_FragColor = vec4(1.0 - 0.4 * vT, 0.0, vVz, 1.0); return; }
-          gl_FragColor = vec4(0.02, 0.018, 0.022, 1.0); }` });
-    const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 3;
-    const V = () => new THREE.Vector3();
-    return { mesh, n, pos, p: [0, 1].map(() => Array.from({ length: n }, V)), ok: false, f: V(), u: V(), s: V(), c: V(), a: V(), b: V() };
-  }
-  function inkWhiskersStep(dt, t) {
-    const M = INKM, W = M.wh, n = W.n, e = M.m1.makeRotationFromQuaternion(head.quaternion).elements, pos = W.pos;
-    const hw = M.eyeW[0].distanceTo(M.eyeW[1]), seg = hw * WH.LEN / (n - 1);
-    W.s.set(e[0], e[1], e[2]); W.u.set(e[4], e[5], e[6]); W.f.set(e[8], e[9], e[10]);
-    W.c.addVectors(M.eyeW[0], M.eyeW[1]).multiplyScalar(0.5);
-    for (let w = 0; w < 2; w++) {
-      const sg = w ? 1 : -1, P = W.p[w];
-      P[0].copy(W.c).addScaledVector(W.f, hw * WH.FX).addScaledVector(W.s, sg * hw * WH.SX).addScaledVector(W.u, hw * WH.UY);
-      for (let i = 1; i < n; i++) {
-        const u = i / (n - 1);
-        // the stroke's own line: out and forward from the lip, then swept back and up in one long curve, swaying a little
-        W.a.copy(W.f).multiplyScalar(0.75 - 2.1 * u).addScaledVector(W.s, sg * (0.85 - 0.5 * u)).addScaledVector(W.u, -0.25 + 0.9 * u + 0.22 * Math.sin(t * 1.3 + u * 5 + w * 2.1)).normalize();
-        W.b.copy(P[i - 1]).addScaledVector(W.a, seg);
-        if (!W.ok) P[i].copy(W.b);
-        else { P[i].lerp(W.b, 1 - Math.exp(-dt * (26 - 20 * u))); P[i].sub(P[i - 1]).setLength(seg).add(P[i - 1]); }   // it lags more toward the tip
-      }
-      for (let i = 0; i < n; i++) {
-        const u = i / (n - 1), o = (w * n + i) * 6, q = P[i];
-        W.a.subVectors(P[Math.min(n - 1, i + 1)], P[Math.max(0, i - 1)]); W.b.subVectors(camera.position, q);
-        W.a.cross(W.b).setLength(hw * WH.WID * (0.07 + Math.pow(1 - u, 0.8) * (0.85 + 0.25 * Math.sin(u * 9 + w))));
-        pos[o] = q.x + W.a.x; pos[o + 1] = q.y + W.a.y; pos[o + 2] = q.z + W.a.z; pos[o + 3] = q.x - W.a.x; pos[o + 4] = q.y - W.a.y; pos[o + 5] = q.z - W.a.z;
-      }
-    }
-    W.ok = true; W.mesh.geometry.attributes.position.needsUpdate = true;
-  }
+  // (w93c, owner 2026-12-14 "まだひげの位置おかしい") the ribbon whiskers added in w86 are gone: the model has thin whiskers of
+  // its own at the snout (measured w93_wh nw), and the added pair lay over the face as a second, thick bar
   // (w83) a ground of paper behind the model only: soft discs carried by the joints, pushed back behind the body and drawn
   // after the room but before the model, so every coil sits on paper. The fibre and the ragged wash edge are fixed to the
   // screen, so the sheet seems to be uncovered where the dragon goes; the rest of the room stays dark.
@@ -2616,6 +2577,7 @@ async function boot() {
   // so the opening is drawn exactly as before.
   const RING_K = 0.22;   // (w87, owner 2026-12-12) the grey ring when a lantern lights: much fainter (1 = as before)
   const PAPER = { k: 0, lay: 0, rt: null, ink: null, sc: null, cam: null, mat: null, sz: new THREE.Vector2(), cls: false };
+  const _lsW = new THREE.Vector3();
   function paperMake() {
     const R = PAPER;
     R.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
@@ -2625,12 +2587,12 @@ async function boot() {
     R.mat = new THREE.ShaderMaterial({
       depthTest: false, depthWrite: false,
       uniforms: { tScene: { value: R.rt.texture }, tInkP: { value: R.ink.texture }, uPaperRes: U.uPaperRes, uT: U.uTime, uPx: U.uPx, uPaperK: U.uPaperK, uPaperC: U.uPaperC,
-        uInvVP: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uFew: { value: small ? -0.05 : 0 },
+        uInvVP: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uLampS: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(-9, -9, 0.01, 0.01)) }, uFew: { value: small ? -0.05 : 0 },
         uMoonP: { value: 0 }, uMoonDirP: sky.material.uniforms.uMoonDir, uMoonBigP: sky.material.uniforms.uMoonBig,
         uMoonTexP: sky.material.uniforms.uMoonTex, uSplA: { value: -1 }, uMoonT: { value: -1 }, uBg: { value: 0 }, uRingK: { value: 0 }, uCov: { value: 0 }, uSplC: { value: new THREE.Vector2(0.5, 0.5) }, uSplB: { value: -1 }, uSplH: { value: new THREE.Vector2(0.5, 0.6) }, tForm: { value: null }, uFormK: { value: 0 } },   // (w87b) the moon's face as a wash; the ink thrown on the glass
       vertexShader: /* glsl */`void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */`
-        uniform sampler2D tScene; uniform sampler2D tInkP; uniform sampler2D tForm; uniform float uFormK; uniform vec2 uPaperRes; uniform float uT; uniform float uPx; uniform mat4 uInvVP; uniform vec3 uCam; uniform float uFew;
+        uniform sampler2D tScene; uniform sampler2D tInkP; uniform vec4 uLampS[4]; uniform sampler2D tForm; uniform float uFormK; uniform vec2 uPaperRes; uniform float uT; uniform float uPx; uniform mat4 uInvVP; uniform vec3 uCam; uniform float uFew;
         uniform float uMoonP; uniform vec3 uMoonDirP; uniform float uMoonBigP; uniform sampler2D uMoonTexP; uniform float uSplA; uniform float uMoonT; uniform float uBg; uniform float uRingK; uniform float uCov; uniform vec2 uSplC; uniform float uSplB; uniform vec2 uSplH;
         float sH(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
         ${INK_GLSL}
@@ -2690,7 +2652,15 @@ async function boot() {
           float spark = smoothstep(0.04, 0.2, D - Ds * 1.6);
           float ink = max(mix(Dq, st, 0.55), line * 0.85) * mix(1.0, max(cell * 0.9, 0.06), spark);
           vec3 T = mix(vec3(1.0), vec3(0.05, 0.047, 0.055), clamp(ink, 0.0, 1.0));
-          T *= 1.0 - 0.3 * smoothstep(0.02, 0.45, Db) * (0.5 + cloud);   // a pale wet wash around whatever is there
+          // (w93, owner "行灯光らせたときのまわりのちゃいろい領域はなに。ださい"; found by hiding parts: w93_brown.mjs) the wide
+          // sample is mip 5, blocks of 32 px, so round a lit lantern this wash and the warm tint below were a brown box: neither
+          // is laid where the wide light is warm (the dragon's ink is not warm, its wash stays). The warmth is taken from mip 6 at
+          // five points 40 px apart and averaged, so the mask has no edge of its own
+          vec2 o6 = 40.0 * px;
+          float wbS = 0.2 * (warmth(enc(textureLod(tScene, uv, 6.0).rgb)) + warmth(enc(textureLod(tScene, uv + o6, 6.0).rgb))
+            + warmth(enc(textureLod(tScene, uv - o6, 6.0).rgb)) + warmth(enc(textureLod(tScene, uv + vec2(o6.x, -o6.y), 6.0).rgb))
+            + warmth(enc(textureLod(tScene, uv - vec2(o6.x, -o6.y), 6.0).rgb)));
+          T *= 1.0 - 0.3 * smoothstep(0.02, 0.45, Db) * (0.5 + cloud) * (1.0 - smoothstep(0.06, 0.4, wbS));   // a pale wet wash around whatever is there
           // warm light stays colour: vermilion, to gold where it is brightest. Small sparks are ink flecks, a few keep their colour
           float v = lum(e);
           float accent = warmth(e) * clamp(smoothstep(0.03, 0.16, wb) + cell * step(0.6, nN(cid * 0.5 + 17.0)), 0.0, 1.0) * mix(1.0, cell, spark);
@@ -2700,7 +2670,17 @@ async function boot() {
           float wet = smoothstep(0.03, 0.45, v) * (0.85 + 0.3 * (grain - 0.5));
           vec3 Ta = mix(vec3(1.0), acc / 0.9, wet * (0.62 + 0.3 * smoothstep(0.35, 0.7, fib + (cloud - 0.5) * 0.6))) * (1.0 - 0.8 * line);
           T = mix(T, Ta, accent * smoothstep(0.1, 0.36, v));
-          T = mix(T, T * vec3(1.0, 0.9, 0.84), smoothstep(0.1, 0.5, wb) * 0.4);   // the glow of a lit lantern tints the sheet around it, barely
+          // (w93d, owner "文字がまだかすれる") the word on a lit lantern is dark on bright: on the sheet dark is bare paper, so its
+          // strokes came out as white hollows with a broken outline. Where the light round a pixel is warm and the pixel is much
+          // darker than it, that is ink laid on the paper: brushed in solid
+          vec3 e3 = enc(textureLod(tScene, uv, 3.0).rgb), e4 = enc(textureLod(tScene, uv, 4.0).rgb);
+          float hole = max(smoothstep(0.12, 0.32, lum(e3) - v) * smoothstep(0.08, 0.25, warmth(e3)), smoothstep(0.12, 0.32, lum(e4) - v) * smoothstep(0.08, 0.25, warmth(e4)));
+          // (w93e, owner 「企画とかのもじはみでてる」) only on a lantern's own paper: the big glyphs on the water are light, not ink,
+          // and brushed in solid they sprawled across the floor as huge black characters
+          float onLamp = 0.0;
+          for (int li = 0; li < 4; li++) { vec4 ls = uLampS[li]; onLamp = max(onLamp, 1.0 - smoothstep(0.85, 1.0, length((uv - ls.xy) / ls.zw))); }
+          hole *= onLamp;
+          T = mix(T, vec3(0.06, 0.045, 0.04), hole * (0.88 + 0.12 * grain));
           // the water: sparse dry-brush ripples lying on the surface, thinning with distance
           vec4 wp = uInvVP * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
           vec3 rd = normalize(wp.xyz / wp.w - uCam);
@@ -2899,7 +2879,7 @@ async function boot() {
     const lay = R.k > 0 ? 2 : 0;
     if (M.grp && lay !== R.lay) { R.lay = lay; M.grp.traverse((o) => o.layers.set(lay));
       for (const o of [trailPts, AUR.pts]) if (o) o.layers.set(lay); }   // (w86) nor of the ink puffs (negatives would punch black into the mirror)
-    if (R.k <= 0) { if (M.post) M.post.q[1].renderOrder = 2; U.uPaperRT.value = 0; renderer.render(scene, camera); return; }
+    if (R.k <= 0) { if (M.post) M.post.q[1].renderOrder = 2; U.uPaperRT.value = 0; renderer.render(scene, camera); eyeFxDraw(); return; }
     if (!R.rt) paperMake();
     renderer.getDrawingBufferSize(_v2p);
     if (_v2p.x !== R.sz.x || _v2p.y !== R.sz.y) { R.sz.copy(_v2p); R.rt.setSize(_v2p.x, _v2p.y); R.ink.setSize(_v2p.x, _v2p.y); }
@@ -2915,7 +2895,11 @@ async function boot() {
       if (show) { P.mat.uniforms.uOut.value = 1; P.q[0].visible = true; try { renderer.render(P.q[0], camera); } finally { P.mat.uniforms.uOut.value = 0; } P.q[0].visible = R.k < 1; }
       {   // (w86) the ink specks and the ink puffs, straight onto the sheet
         const ac = renderer.autoClear; renderer.autoClear = false; SPECK.value = 1;
-        try { for (const o of [R.fx, AUR.pts]) if (o && o.visible) renderer.render(o, camera); } finally { SPECK.value = 0; renderer.autoClear = ac; }
+        try {
+          if (show) { LAMP_CUT.tForm.value = P.ink.texture; camera.layers.enable(3);   // (w93) a lantern nearer the lens than the body hides it
+            try { for (const L of lamps) { L.pivot.updateMatrixWorld(true); renderer.render(L.cut, camera); } } finally { camera.layers.disable(3); } }
+          for (const o of [R.fx, AUR.pts]) if (o && o.visible) renderer.render(o, camera);
+        } finally { SPECK.value = 0; renderer.autoClear = ac; }
       }
       renderer.setClearColor(_colp, prevA);
       renderer.setRenderTarget(R.rt);
@@ -2923,6 +2907,18 @@ async function boot() {
     } finally { renderer.setClearColor(_colp, prevA); renderer.setRenderTarget(null); }
     R.mat.uniforms.uInvVP.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
     R.mat.uniforms.uCam.value.setFromMatrixPosition(camera.matrixWorld);
+    {   // (w93e) each lantern's paper on screen (centre and half size in uv), for the lettering fix
+      const LS = R.mat.uniforms.uLampS.value, th = Math.tan(camera.fov * Math.PI / 360);
+      for (let k = 0; k < 4; k++) {
+        const L = R.lamps && R.lamps[k];
+        if (!L) { LS[k].set(-9, -9, 0.01, 0.01); continue; }
+        L.bodyG.getWorldPosition(_lsW); const d = _lsW.distanceToSquared(R.mat.uniforms.uCam.value) > 0 ? _lsW.distanceTo(R.mat.uniforms.uCam.value) : 1;
+        _lsW.project(camera);
+        if (_lsW.z > 1 || _lsW.z < -1) { LS[k].set(-9, -9, 0.01, 0.01); continue; }
+        const ry = 0.75 / (2 * d * th);
+        LS[k].set(_lsW.x * 0.5 + 0.5, _lsW.y * 0.5 + 0.5, ry * 0.75 / camera.aspect, ry);
+      }
+    }
     R.mat.uniforms.uMoonP.value = R.moon || 0;
     R.mat.uniforms.uMoonT.value = FIN.mpT >= 0 && !reduce && orb.grabT >= 0 ? U.uTime.value - FIN.mpT : -1;
     R.mat.uniforms.uRingK.value = FIN.rings && FIN.rings.some((rg) => rg.grp.visible) ? 1 : 0;
@@ -2932,6 +2928,7 @@ async function boot() {
     R.mat.uniforms.uSplB.value = FIN.relT > 0 && !reduce ? U.uTime.value - FIN.relT : -1;
     if (R.mat.uniforms.uSplB.value >= 0) { head.getWorldPosition(_v3p).project(camera); R.mat.uniforms.uSplH.value.set(_v3p.x * 0.5 + 0.5, _v3p.y * 0.5 + 0.5 - 0.025); }
     renderer.render(R.sc, R.cam);
+    eyeFxDraw();
   }
   async function inkModelLoad() {
     try {
@@ -2955,18 +2952,72 @@ async function boot() {
       bm.material = m0; fm.material = m1; old.forEach((m) => m.dispose());
       for (const o of sk) o.frustumCulled = false;
       fm.renderOrder = 3; bm.renderOrder = 2;
-      INKM.wh = inkWhiskersMake(); g.scene.add(INKM.wh.mesh);
       if (renderer.capabilities.isWebGL2 !== false && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'))) {
         INKM.post = inkPostMake();
-        for (const o of [bm, fm, INKM.wh.mesh]) o.onBeforeRender = (r, sc, cam) => { INKM.uMode.value = INKM.pass ? 1 : cam === camera ? 2 : 0; o.material.uniformsNeedUpdate = true; };
+        for (const o of [bm, fm]) o.onBeforeRender = (r, sc, cam) => { INKM.uMode.value = INKM.pass ? 1 : cam === camera ? 2 : 0; o.material.uniformsNeedUpdate = true; };
       } else { INKM.paper = inkPaperMake(); INKM.paper.layers.set(2); camera.layers.enable(2); scene.add(INKM.paper); }
       for (let i = 0; i < 2; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xff2410, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false })); s.visible = false; scene.add(s); INKM.glows.push(s); }
+      // (w93b, owner 2026-12-14 "目にもっとオーラまとわせて移動したときに余韻のこしてほしい") a wide breathing halo round each eye,
+      // and a streak of light the eyes draw behind them, fading over ~1.1 s (light painting: it lingers where the eyes were)
+      for (let i = 0; i < 2; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xff3010, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false })); s.visible = false; scene.add(s); INKM.halos.push(s); }   // (the paper pass turns warm light into a vermilion wash; the model's ink is laid over it, so the halo reaches past the head)
+      INKM.eyeTr = eyeTrailMake(); EYEFX.add(INKM.eyeTr.mesh);
+      // (w93c, owner "目もぜんぜんたりへんおーら") the halo above lies under the model's ink; this one is laid over it: a fire of
+      // vermilion round each eye, bright at the heart (it reads as glow on the black head and as vermilion on the paper)
+      for (let i = 0; i < 4; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: i < 2 ? 0xe8340c : 0xffa040, depthWrite: false, depthTest: false, transparent: true, opacity: 0, fog: false })); s.renderOrder = 5; s.visible = false; EYEFX.add(s); INKM.auras.push(s); }
       g.scene.visible = false; scene.add(g.scene);
       INKM.grp = g.scene;
     } catch (err) { console.warn('ink dragon model not loaded; the drawn dragon stays', err); }
   }
   // world position of a rest-pose point carried by joint k (joints are flat: local = world)
-  const _mR = new THREE.Vector3(), _mU = new THREE.Vector3(), _rq = new THREE.Vector3(), _cf = new THREE.Vector3(), _cfU = new THREE.Vector3();
+  const _mR = new THREE.Vector3(), _mU = new THREE.Vector3(), _rq = new THREE.Vector3(), _cf = new THREE.Vector3(), _cfU = new THREE.Vector3(), _rq2 = new THREE.Vector3();
+  const EYT = { N: 36, LIFE: 0.55, W: 3.4 };   // (w93d, owner "オーラがながすぎ今度は") was 72 / 1.6 s
+     // (w93b) the eye streak: samples per eye, seconds it lingers, width in eye radii. (w93c, owner "目もぜんぜんたりへんおーら": 44 samples at one per 1/60 s held only ~0.7 s)
+  function eyeTrailMake() {
+    const N = EYT.N, g = new THREE.BufferGeometry(), pos = new Float32Array(2 * N * 2 * 3), al = new Float32Array(2 * N * 2), sd = new Float32Array(2 * N * 2), idx = [];
+    for (let i = 0; i < sd.length; i++) sd[i] = i % 2 ? -1 : 1;
+    for (let w = 0; w < 2; w++) for (let i = 0; i < N - 1; i++) { const b = (w * N + i) * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aA', new THREE.BufferAttribute(al, 1).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('aS', new THREE.BufferAttribute(sd, 1)); g.setIndex(idx);
+    const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false,
+      vertexShader: /* glsl */`attribute float aA; attribute float aS; varying float vA; varying float vS; void main() { vA = aA; vS = aS; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: /* glsl */`varying float vA; varying float vS; void main() { float e = 1.0 - vS * vS; gl_FragColor = vec4(mix(vec3(0.6, 0.04, 0.02), vec3(1.0, 0.42, 0.12), e * e * vA), vA * (0.3 + 0.7 * e)); }` });   // vermilion ink, darker at the rims
+    const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 4;
+    return { mesh, pos, al, h: [[], []] };   // h: per eye, [x, y, z, t] newest first
+  }
+  function eyeTrailStep(t, k) {
+    const T = INKM.eyeTr, N = EYT.N, pos = T.pos, al = T.al, wd = INKM.eyeRad * INKM.sc * EYT.W;
+    for (let w = 0; w < 2; w++) {
+      const H = T.h[w], e = INKM.eyeW[w];
+      if (H.length && Math.hypot(H[0][0] - e.x, H[0][1] - e.y, H[0][2] - e.z) > 4) H.length = 0;   // a cut, not motion
+      if (!H.length || t - H[0][3] > 1 / 30 || Math.hypot(H[0][0] - e.x, H[0][1] - e.y, H[0][2] - e.z) > wd * 0.5) H.unshift([e.x, e.y, e.z, t]); else { H[0][0] = e.x; H[0][1] = e.y; H[0][2] = e.z; }
+      while (H.length > N || (H.length && t - H[H.length - 1][3] > EYT.LIFE)) H.pop();
+      for (let i = 0; i < N; i++) {
+        const o = (w * N + i) * 6, a = (w * N + i) * 2, q = H[Math.min(i, H.length - 1)];
+        if (!q || i >= H.length) { for (let j = 0; j < 6; j++) pos[o + j] = q ? q[j % 3] : 0; al[a] = al[a + 1] = 0; continue; }
+        const p0 = H[Math.max(0, i - 1)], p1 = H[Math.min(H.length - 1, i + 1)];
+        _ey.set(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]); _ez.set(camera.position.x - q[0], camera.position.y - q[1], camera.position.z - q[2]);
+        const age = (t - q[3]) / EYT.LIFE, f = Math.pow(Math.max(0, 1 - age), 1.6) * Math.min(1, i / 2), r = wd * (1 - 0.75 * age) * (0.85 + 0.15 * Math.sin(q[3] * 23 + w * 3));
+        _ey.cross(_ez); if (_ey.lengthSq() < 1e-12) _ey.set(0, 1, 0); else _ey.normalize();
+        // (w93d, owner "残光が直線すぎるからもうちょいゆらゆら") the streak sways like a flame: a wave runs back along it, swinging wider and
+        // rising a little as it ages, so the head stays on the eye and the tail flickers
+        const sw = reduce ? 0 : wd * age * (1.5 * Math.sin(t * 7 - age * 12 + w * 2.1) + 0.6 * Math.sin(t * 13.7 - age * 23 + w)), up = reduce ? 0 : wd * 1.1 * age * age;
+        const cx = q[0] + _ey.x * sw, cy = q[1] + _ey.y * sw + up, cz = q[2] + _ey.z * sw;
+        _ey.multiplyScalar(r);
+        pos[o] = cx + _ey.x; pos[o + 1] = cy + _ey.y; pos[o + 2] = cz + _ey.z; pos[o + 3] = cx - _ey.x; pos[o + 4] = cy - _ey.y; pos[o + 5] = cz - _ey.z;
+        al[a] = al[a + 1] = f * k;
+      }
+    }
+    const ga = T.mesh.geometry.attributes; ga.position.needsUpdate = true; ga.aA.needsUpdate = true;
+  }
+  const _ey = new THREE.Vector3(), _ez = new THREE.Vector3(), _eo = new THREE.Vector3(), _ef = new THREE.Vector3();
+  // how much of an eye's fire is seen: 0 behind a lantern nearer the lens (the paper is ~0.55 round), or on the far side of the head
+  function eyeFxOcc(e, other, i) {
+    const c = camera.position; _ey.subVectors(e, c); const L = _ey.length(); _ey.divideScalar(L);
+    for (const lp of lamps) { _ez.subVectors(lp.world, c); const d = _ez.dot(_ey); if (d > 0 && d < L - 0.3 && _ez.addScaledVector(_ey, -d).length() < 0.5) return 0; }
+    _ef.subVectors(INKM.bones[0].position, INKM.bones[1].position).normalize();
+    _eo.subVectors(e, other).normalize().addScaledVector(_ef, 0.6).normalize();   // the way the eye looks out: to its side and forward
+    return smooth(-0.45, 0.05, -_eo.dot(_ey));
+  }
   function inkModelAt(k, rest, out) { const b = INKM.bones[k]; return out.copy(rest).applyMatrix4(INKM.m0.compose(b.position, b.quaternion, b.scale).multiply(INKM.inv[k])); }
   function inkModelStep(dt, t) {
     const M = INKM; if (!M.grp) return;
@@ -2979,7 +3030,7 @@ async function boot() {
     M.grp.visible = show; dragon.visible = !M.on;
     for (const s of M.glows) s.visible = show;
     if (M.paper) M.paper.visible = show && M.k > 0.3;
-    if (!show) { if (M.wh) M.wh.ok = false; return; }
+    if (!show) { for (const o of M.halos.concat(M.auras)) o.visible = false; if (M.eyeTr) { M.eyeTr.mesh.visible = false; M.eyeTr.h[0].length = M.eyeTr.h[1].length = 0; } return; }
     const nb = M.bones.length - 1;
     let L = 0; for (let i = 1; i < N; i++) L += Pd[i].distanceTo(Pd[i - 1]);
     const sc = M.sc = L / M.len; M.one.setScalar(sc);
@@ -2992,11 +3043,37 @@ async function boot() {
     const gR = orb.grabT >= 0 && FIN.popped && !reduce ? t - orb.grabT : -1;
     const roarK = gR < 0 ? 0 : smooth(FIN_BURST + 1.2, FIN_BURST + 2.3, gR) * (1 - smooth(FIN_BURST + 4.9, FIN_BURST + 5.6, gR));
     if (roarK > 0) camera.getWorldDirection(_cf);
+    const finHU = !reduce && orb.grabT >= 0 && state.ascendT >= 0 ? smooth(0.1, 0.6, t - orb.grabT) : 0;
+    if (finHU > 0) { const e = M.m1.elements; M.m1.makeRotationFromQuaternion(head.quaternion); _rq2.set(e[4], e[5], e[6]); }   // the head's up
     for (let k = 1; k <= nb; k++) {
       const f = k / nb * (N - 1), i = Math.min(N - 2, Math.floor(f)), a = f - i, b = M.bones[k];
       b.position.lerpVectors(Pd[i], Pd[i + 1], a);
       _w.lerpVectors(body.T[i], body.T[i + 1], a).negate().normalize();           // forward (toward the head)
       _q.lerpVectors(body.N[i], body.N[i + 1], a); _q.addScaledVector(_w, -_q.dot(_w)).normalize();   // dorsal
+      // (w93, owner "はくところの手がぐるんってなってきもい") with the neck upright body.N turns over in a frame or two, and the bone
+      // (the arms on it) spun with it: 66-104 deg in one frame after the launch, 83 before the roar (w93_hand.mjs). Each bone's
+      // dorsal now follows the spine's from where it was last frame, turning about the bone at most 3.5 rad/s
+      // Through the finale the front of the body leans its back toward the head's (eased) up and barely rolls (0.5 rad/s)
+      if (finHU > 0) {
+        const front = Math.exp(-(k / nb) * (k / nb) / 0.2), wq = finHU * front;
+        if (wq > 1e-3) { _q.lerp(_rq2, wq); _q.addScaledVector(_w, -_q.dot(_w)); if (_q.lengthSq() < 1e-8) _q.copy(_rq2).addScaledVector(_w, -_rq2.dot(_w)); _q.normalize(); }
+      }
+      const dq = M.dq || (M.dq = []); let pq = dq[k];
+      if (!pq || !(dt > 0) || dt > 0.2) dq[k] = (pq || new THREE.Vector3()).copy(_q);
+      else {
+        pq.addScaledVector(_w, -pq.dot(_w));
+        if (pq.lengthSq() < 1e-8) pq.copy(_q);
+        else {
+          pq.normalize();
+          const ang = Math.acos(Math.max(-1, Math.min(1, pq.dot(_q))));
+          if (ang > 1e-5) {
+            const sgn = _v.crossVectors(pq, _q).dot(_w) >= 0 ? 1 : -1;
+            pq.applyAxisAngle(_w, sgn * Math.min(ang * (1 - Math.exp(-dt * 14)), dt * 3.5 * (1 - 0.85 * finHU * Math.exp(-(k / nb) * (k / nb) / 0.2))));
+            pq.addScaledVector(_w, -pq.dot(_w)).normalize();
+          }
+        }
+        _q.copy(pq);
+      }
       if (roarK > 0 && M.handS.length) {
         // the arms reach forward along the spine in the model, so with the neck upright they pointed up by the head: the
         // shoulders' forward is turned toward the lens and a little down, their back to the sky, so the claws come at the viewer
@@ -3013,10 +3090,17 @@ async function boot() {
       b.quaternion.setFromRotationMatrix(M.m1); b.scale.copy(M.one);
     }
     // eyes and hands in the world: the eye glow, the trails, and the pearl in the front hand
-    for (let i = 0; i < 2; i++) { inkModelAt(0, M.eyeR[i], M.eyeW[i]); const s = M.glows[i]; s.position.copy(M.eyeW[i]); s.scale.setScalar(M.eyeRad * sc * (7 + 1.2 * Math.sin(t * 3.1 + i))); s.material.opacity = 0.75 * smooth(0.5, 1, M.k); }
+    for (let i = 0; i < 2; i++) { inkModelAt(0, M.eyeR[i], M.eyeW[i]); const s = M.glows[i]; s.position.copy(M.eyeW[i]); s.scale.setScalar(M.eyeRad * sc * (7 + 1.2 * Math.sin(t * 3.1 + i))); s.material.opacity = 0.75 * smooth(0.5, 1, M.k);
+      const hl = M.halos[i]; if (hl) { hl.position.copy(M.eyeW[i]).addScaledVector(_ez.subVectors(camera.position, M.eyeW[i]).normalize(), M.eyeRad * sc * 5); /* drawn in front of the face (at the eye it sank into the head) */ hl.scale.setScalar(M.eyeW[0].distanceTo(M.eyeW[1]) * (3.0 + 0.4 * Math.sin(t * 1.7 + i * 1.3))); hl.material.opacity = (0.85 + 0.15 * Math.sin(t * 2.3 + i)) * smooth(0.5, 1, M.k); hl.visible = s.visible; } }
+    const occ = [eyeFxOcc(M.eyeW[0], M.eyeW[1], 0), eyeFxOcc(M.eyeW[1], M.eyeW[0], 1)];
+    for (let j = 0; j < M.auras.length; j++) { const au = M.auras[j], i = j % 2, hot = j >= 2, hw = M.eyeW[0].distanceTo(M.eyeW[1]);
+      au.visible = M.glows[i].visible && occ[i] > 0.01; au.position.copy(M.eyeW[i]).addScaledVector(_ez.subVectors(camera.position, M.eyeW[i]).normalize(), hw * 0.4);
+      const fl = reduce ? 0 : Math.sin(t * 7.3 + j * 1.9) * 0.6 + Math.sin(t * 13.1 + j) * 0.4;   // a flicker, as of a flame
+      au.scale.set(hw * (hot ? 0.55 : 1.35) * (1 + 0.08 * fl), hw * (hot ? 0.6 : 1.6) * (1 + 0.12 * fl), 1);
+      au.material.opacity = (hot ? 0.7 : 0.5) * (1 + 0.15 * fl) * smooth(0.5, 1, M.k) * occ[i]; }
+    if (M.eyeTr) { M.eyeTr.mesh.visible = !reduce && M.on; if (M.eyeTr.mesh.visible) eyeTrailStep(t, smooth(0.5, 1, M.k)); else M.eyeTr.h[0].length = M.eyeTr.h[1].length = 0; }
     for (let i = 0; i < M.handR.length; i++) { const f = Math.min(nb - 1e-3, M.handS[i] * nb), k = Math.floor(f);
       inkModelAt(k, M.handR[i], M.handW[i]); M.handW[i].lerp(inkModelAt(k + 1, M.handR[i], _v), f - k); }
-    if (M.wh) inkWhiskersStep(dt, t);
     if (M.paper) {   // the paper discs: one per joint, a wide one for the head and mane, one per hand
       const c = M.padC; let j = 0;
       const put = (v, w) => { c[j * 4] = v.x; c[j * 4 + 1] = v.y; c[j * 4 + 2] = v.z; c[j * 4 + 3] = w; j++; };
@@ -3052,9 +3136,9 @@ async function boot() {
 
   await __Y('lanterns');
   // ---------------------------------------------------------------- lanterns
-  const lamps = [];
+  const lamps = []; PAPER.lamps = lamps;
   // the paper carries the same sousho word, stacked vertically (vector paths, no font load)
-  const wordTex = (i) => canvasTex(128, 128, (g, w) => {
+  const wordTex = (i) => canvasTex(256, 256, (g, w) => {   // (w93d, owner "行灯の文字が遠めの時にかすれてる") was 128: the thin strokes went grey in the small mips
     g.clearRect(0, 0, w, w); g.fillStyle = '#fff';
     const k = (w / 2 / 1000) * 1.15;
     LG.words[i].forEach((c, ci) => { g.setTransform(k, 0, 0, k, w / 2 - 500 * k, w * (0.25 + ci * 0.5) - 500 * k); g.fill(new Path2D(c.glyph)); });
@@ -3067,6 +3151,14 @@ async function boot() {
   const capMat = inkMat({ color: '#15110e', gloss: 0.9, rim: 0.08 });
   const cordMat = new THREE.LineBasicMaterial({ color: 0x2c2620, transparent: true, opacity: 0.8, fog: true });
   const HANG = 2.0;
+  // (w93, owner 2026-12-14 "全然行灯のまわりまわれてない。ずっと手前におる") in the room the dragon is ink laid on the sheet over the
+  // whole picture, so a lantern never hid it, and a body behind a lantern read as in front. Each lantern's paper is drawn once
+  // more into the ink sheet, where it is nearer the lens than the body, and wipes the ink there (layer 3: no other pass sees it)
+  const LAMP_CUT = { tForm: { value: null }, uRes: U.uPaperRes };
+  const lampCutMat = new THREE.ShaderMaterial({ uniforms: LAMP_CUT, blending: THREE.NoBlending, depthTest: false, depthWrite: false,
+    vertexShader: /* glsl */`varying float vZ; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vZ = -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: /* glsl */`uniform sampler2D tForm; uniform vec2 uRes; varying float vZ;
+      void main() { vec4 c = texture2D(tForm, gl_FragCoord.xy / uRes); if (c.a > 0.3 && c.b / c.a < vZ) discard; gl_FragColor = vec4(0.0); }` });
 
   SECTIONS.forEach((s, i) => {
     const pivot = new THREE.Group(); scene.add(pivot);
@@ -3096,7 +3188,7 @@ async function boot() {
           col *= 1.0 - rib * 0.55;
           vec2 cuv = vec2(ang / 1.45 + 0.5, (v - 0.5) * 1.3 + 0.5);
           float ink = 0.0;
-          if (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ink = texture2D(uChar, cuv).a;
+          if (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ink = clamp(texture2D(uChar, cuv, -0.75).a * 1.6, 0.0, 1.0);   // (w93d) a sharper mip, and the thinned strokes from afar stay black
           col = mix(col, vec3(0.012, 0.009, 0.007), ink * smoothstep(0.05, 0.4, uOn) * 0.92);
           vec3 V = normalize(cameraPosition - vW);
           col *= 0.72 + 0.28 * max(dot(normalize(vN), V), 0.0);
@@ -3106,6 +3198,7 @@ async function boot() {
         }`,
     });
     const paper = new THREE.Mesh(paperGeo, paperMat); bodyG.add(paper);
+    const cut = new THREE.Mesh(paperGeo, lampCutMat); cut.layers.set(3); cut.frustumCulled = false; bodyG.add(cut);
     const capT = new THREE.Mesh(capGeo, capMat); capT.position.y = 0.66; bodyG.add(capT);
     const capB = new THREE.Mesh(capGeo, capMat); capB.position.y = -0.66; bodyG.add(capB);
     const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.38, 6).rotateX(Math.PI), inkMat({ color: '#6a2219', gloss: 0.2, rim: 0.05 }));
@@ -3124,7 +3217,7 @@ async function boot() {
     streak.renderOrder = 6; scene.add(streak);
     const glyphG = new THREE.Group(); scene.add(glyphG);
     lamps.push({
-      i, pivot, bodyG, paperMat, halo, ring, flare, streak, glyphG, tex, glyph: null,
+      i, pivot, bodyG, cut, paperMat, halo, ring, flare, streak, glyphG, tex, glyph: null,
       home: new THREE.Vector3(), world: new THREE.Vector3(), on: 0, target: 0.035, prog: 0, litT: -1,
       sw: { ax: 0, az: 0, vx: 0, vz: 0 },
     });
@@ -3273,9 +3366,12 @@ async function boot() {
   // a pillar of flame into the night, sparks raining down; and a gold gem the dragon always holds in its right fore claw
   const ATK_WU = 2.1, ATK_REL = 2.95, ATK_HIT = 3.1, ATK_AIM = 0.05;   // (w87b) the roar as an attack, in s after FIN_BURST: wind-up from, release, the ink reaches the lens; snout this far above the lens
   const FIN_CH = 4.2, FIN_LA = 6.4, FIN_BURST = 8.3, MOUTH_AHEAD = 0.3;
-  const FIN_RUSH = [0.35, 1.35];   // (w87i) the rush to the sky over the lanterns (s after the grab)
+  const FIN_RUSH = [0.35, 1.75];   // (w91) 1.35 -> 1.75: the rush now swoops round (an S), not straight up   // (w87i) the rush to the sky over the lanterns (s after the grab)
   const FIN_WO = 0.04;   // (w38) owner: no gap between the two convergences (was 0.32)   // (w24) the second hit (white-out) this long after the first, in finale time (~1.6 s real in the slow motion)
   // (w52) the sky part of the finale: the dragon leaves no smoke there
+  const FIN_HS = [2.0, 5.8], FIN_HK = 1.55;   // (w92) the hold after the rush plays this much faster (finale time per real second), soft at both ends
+  function finRate(g) { return 1 + (FIN_HK - 1) * smooth(FIN_HS[0], FIN_HS[0] + 0.4, g) * (1 - smooth(FIN_HS[1] - 0.4, FIN_HS[1], g)); }
+  function finReal(g0, g1) { let s = 0; for (let g = g0; g < g1; g += 0.02) s += 0.02 / finRate(g + 0.01); return s; }   // real seconds between two finale times
   function finSky() { return state.ascendT >= 0 && orb.grabT >= 0 && U.uTime.value - orb.grabT > 1.0; }
   const FIN_IMP = 0.75, FIN_HANG = 0.55, ASC_END_W = [13.2, 14.6, 16.0, 17.6];   // (w13) implosion, hang at the top, ember waves   // charge, launch, burst (s after the climb starts)
   const FIN = { mpT: -1, chH: null, on: !reduce, rib: [], col: null, sp: null, spN: reduce ? 0 : 7000, shake: 0, rsh: 0, spHead: 0, struck: false, sparkT: -1, gem: null, top: new THREE.Vector3() };
@@ -3766,7 +3862,7 @@ async function boot() {
     FIN.pT = -1; if (FIN.moonDir) FIN.moonDir.set(0, 0, 0); FIN.struck = false; FIN.popped = false; FIN.glit = false; FIN.hit = false; FIN.hsEnd = 0; FIN.splT = -1; FIN.rel = false; FIN.relT = -1; FIN.kick = false; FIN.kid = [false, false, false, false]; FIN.shake = 0; FIN.rsh = 0;
     FIN.xT = -1; if (FIN.fx) for (const p of FIN.fx) { p.on = false; p.m.visible = false; } if (FIN.ring) FIN.ring.visible = false;
     FIN.boomI = 0; if (FIN.emOn) FIN.emOn.fill(0); if (FIN.em) FIN.em.visible = false; if (FIN.im) FIN.im.visible = false;
-    FIN.mpT = -1; FIN.mSlam = false; FIN.bgK = 0; FIN.chH = null; FIN.kamuro = false; FIN.wo = false; if (FIN.sh) FIN.sh.visible = false; FIN.impF = -1; FIN.beatI = 0; FIN.sndC = false; FIN.sndS = false; FIN.sndR = false; FIN.fl = 0; FIN.glow = 0; FIN.pulse = 0; FIN.tpOk = false;
+    FIN.mpT = -1; FIN.mSlam = false; FIN.bgK = 0; FIN.chH = null; FIN.rsS = 0; FIN.kamuro = false; FIN.wo = false; if (FIN.sh) FIN.sh.visible = false; FIN.impF = -1; FIN.beatI = 0; FIN.sndC = false; FIN.sndS = false; FIN.sndR = false; FIN.fl = 0; FIN.glow = 0; FIN.pulse = 0; FIN.tpOk = false;
     tally.classList.add('done');
     announce('四つの灯がそろいました。龍が空へ昇り、灯の炎を集めます。');
   }
@@ -3883,15 +3979,17 @@ async function boot() {
   function sectionPose(i, pos, tgt, t) {
     const home = lamps[i].home;
     _w.set(LY.T0.x, 0, LY.T0.z + LY.R).sub(_q.set(home.x, 0, home.z)).normalize();
-    const tall = isTall(), dist = tall ? 8.6 : 5.2;
+    // (w93f) the sheet's share of the width: the lantern is centred in the room it leaves free, and the camera steps back as that narrows
+    const pf = Math.min(0.86, Math.max(0.3, panel.getBoundingClientRect().width / Math.max(1, innerWidth)));
+    const tall = isTall(), dist = tall ? 12 : 10.5 * Math.min(1.25, Math.sqrt(0.54 / (1 - pf)));   // (w93c) was 8.6 : 5.2; pulled back so the ring the dragon swims round the lantern is in the frame (at 5.2 its body filled it: w93_sec g)
     pos.copy(home).addScaledVector(_w, dist);
     tgt.copy(home);
-    if (tall) { pos.y += 0.3 - 0.4; tgt.y -= 1.2; }
+    if (tall) { pos.y += 0.3 - 0.4; tgt.y -= 3.0; }   // (w93c) was 1.2: from further back the lantern has to sit higher, above the panel
     else {
       _q.subVectors(home, pos).setY(0).normalize();
       const right = _v.set(-_q.z, 0, _q.x);
       const half = dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
-      tgt.addScaledVector(right, 0.46 * half); tgt.y -= 0.9; pos.y += 0.1;
+      tgt.addScaledVector(right, pf * half); tgt.y -= 0.9; pos.y += 0.1;
     }
     if (!reduce) { pos.x += Math.sin(t * 0.3) * 0.08; pos.y += Math.sin(t * 0.23) * 0.05; }
   }
@@ -4904,15 +5002,50 @@ async function boot() {
   // Owner (same day): "not just circling: wait like it means it". It coils round the lantern like a guardian: the head
   // sweeps low behind it and rears up on the camera side, where it slows almost to a stop and holds there facing out,
   // so the long body is left wrapped round the lantern in a tilted coil. Stays inside TOUCH_R so it still lights it
-  let orbLamp = -1, orbU = 0, orbT = 0;
-  function orbitLamp(i, out) {
+  // (w91, owner 2026-12-13 "行灯の周りの待機モーションがきもい。からまってる") the circle was 1.25 round (7.9 long) for a body
+  // of ~18, so the body wound round the lantern two and a half times. Now it comes in beside the lantern, on the camera
+  // side it arrived from, and stays there: a slow rise and fall and a small sway, nothing that goes round (a path that
+  // goes round winds the chain behind it). The body lies along the way it came in. ~1.1 from the lantern: still lights it
+  let orbLamp = -1, orbS = 1, orbT = 0, orbK = 1, orbTh = 0, orbGo = false, orbLast = -9; const _q2 = new THREE.Vector3(), orbFrom = new THREE.Vector3(), orbPrev = new THREE.Vector3();
+  // (w93b, owner 2026-12-14 "カーソル順番に合わせていったときになめらかにつながらへん") measured (w93_hop b): on every change of lantern
+  // the target jumped to the new lantern's flame and sat there 0.6 s, so the head braked to a stop, and the ring then
+  // started from rest. Now a lantern already lit is joined on the fly: the ring is entered where the head already is,
+  // at full speed, and the target slides over from where it was (0.6 s). An unlit one is still touched (that lights it),
+  // but in passing. back: the ring's centre set back from the lens (the close-up of a section)
+  function orbitLamp(i, out, back = 0, dep = 1, wid = 1) {
     const c = lamps[i].world, now = performance.now() / 1000;
-    const camA = Math.atan2(camera.position.z - c.z, camera.position.x - c.x);
-    if (orbLamp !== i) { orbLamp = i; orbU = Math.atan2(P[0].z - c.z, P[0].x - c.x) - camA; orbT = now; }
-    // u runs at 2.2 rad/s; a = u - 0.62 sin u turns slowest (0.38x) at u = 0, i.e. on the camera side
-    const u = orbU + (now - orbT) * 2.2, a = camA + u - 0.62 * Math.sin(u), r = 1.25 * DS;
-    const front = 0.5 + 0.5 * Math.cos(u);   // 1 in front of the lantern, 0 behind it
-    return out.set(c.x + Math.cos(a) * r, c.y - 0.75 + 1.35 * front * front, c.z + Math.sin(a) * r);
+    let cx = camera.position.x - c.x, cz = camera.position.z - c.z; const cl = Math.hypot(cx, cz) || 1; cx /= cl; cz /= cl;
+    const lx = -cz, lz = cx;   // across the view
+    // (w93, owner 2026-12-14 "ちゃんと絡まんように旋回して…手前だけでじゃなくてちゃんと周りを。ゆっくりじゃなくていい")
+    // it lights the lantern at the flame's front, then swims fast round it, in front AND behind, on a tilted ring, low in
+    // front of the lantern and high behind it (seen level, a flat ring was one dark smear). Why the earlier circling stayed in front and knotted: the room body is ~18 u long
+    // (140 x 0.19 x 0.68), so a ring narrower than ~3 u wound the body round the lantern, and scaling the ring down to
+    // clear the other lanterns made it narrower still. Here the ring is 3 u (one body length round) and it is scaled down
+    // in tenths only as far as it must to keep 2.3 from the other lanterns (measured: wide keeps 1.0; tall goes to ~0.7 of
+    // 0.8). A lap at full size is ~3.3 s (~5.7 u/s). Reduced motion: a still hold beside the lantern
+    const RR = 3.0, W8 = 1.9;
+    const ringAt = (th, k, o) => o.set(c.x + (cx * dep * Math.cos(th) + lx * wid * Math.sin(th)) * RR * k - cx * back, c.y + (0.45 - 1.3 * Math.cos(th)) * k, c.z + (cz * dep * Math.cos(th) + lz * wid * Math.sin(th)) * RR * k - cz * back);
+    if (orbLamp !== i) { const hop = now - orbLast < 0.4; orbLamp = i; orbT = now;
+      orbFrom.copy(hop ? orbPrev : P[0]); orbGo = !!state.lit[i];
+      { const hx = P[0].x - c.x + cx * back, hz = P[0].z - c.z + cz * back; orbTh = Math.atan2((hx * lx + hz * lz) / wid, (hx * cx + hz * cz) / dep); }
+      // it swims the way it came in
+      orbS = (P[0].x - P[1].x) * lx + (P[0].z - P[1].z) * lz < 0 ? -1 : 1;
+      orbK = 0.3;
+      for (let k = 1.0 * DS; k > 0.3; k -= 0.1) { let ok = true;
+        for (let s2 = 0; s2 < 36 && ok; s2++) { ringAt(s2 / 36 * 2 * Math.PI, k, _q2); for (const L of lamps) if (L !== lamps[i] && L.world.distanceTo(_q2) < 2.3) { ok = false; break; } }
+        if (ok) { orbK = k; break; } } }
+    const u = now - orbT;
+    if (reduce) { const across = (orbS < 0 ? -1 : 1) * 0.85 * DS; return out.set(c.x + lx * across + cx * 0.55 * DS, c.y + 0.45 * DS, c.z + lz * across + cz * 0.55 * DS); }
+    orbLast = now;
+    if (orbGo) {   // lit: on the ring from where the head is, at speed, the target sliding over from the last one
+      ringAt(orbTh + orbS * W8 * u, orbK, out);
+      return orbPrev.copy(out.lerp(orbFrom, 1 - smooth(0, 0.6, u)));
+    }
+    // unlit: through the flame (touch lights only within 3 s of the last input) and out onto the ring from its front
+    ringAt(orbS * W8 * (u - 0.5 * (1 - Math.exp(-u / 0.5))), orbK, out);
+    _q2.set(c.x + cx * 0.6 * DS, c.y - 0.15 * DS, c.z + cz * 0.6 * DS);
+    out.lerp(_q2, 1 - smooth(0.25, 1.4, u));
+    return orbPrev.copy(out.lerp(orbFrom, 1 - smooth(0, 0.45, u)));
   }
   function pointerTarget(out) {
     let best = -1, bestPx = LOCK_PX;
@@ -5059,7 +5192,7 @@ async function boot() {
       }
     }
     // (w10) sound: the charge swell, and the held breath just before the burst
-    if (live && g >= FIN_CH && !FIN.sndC) { FIN.sndC = true; sound.finCharge(FIN_LA - FIN_CH); }
+    if (live && g >= FIN_CH && !FIN.sndC) { FIN.sndC = true; sound.finCharge(reduce ? FIN_LA - FIN_CH : finReal(FIN_CH, FIN_LA)); }   // (w92) the sound fits the faster hold
     if (live && g >= FIN_BURST - FIN_IMP && !FIN.sndS) { FIN.sndS = true; sound.finSuck(); }
     if (live && g >= FIN_BURST + 2.95 && !FIN.sndR) {
       FIN.sndR = true; sound.finRoar();
@@ -5128,6 +5261,17 @@ async function boot() {
         FIN.struck = true; FIN.b0.copy(orb.p); FIN.b1.copy(orb.p); FIN.b1.y += LY.sealSize * 3.4;   // (w8c) a long climb into the sky before it bursts
         sound.finLaunch(); announce('龍が大きな火の玉を夜空へ打ち上げました。');
         FIN.fl = Math.max(FIN.fl, 0.3); FIN.shake = Math.max(FIN.shake, 0.7);
+        // (w93, owner 2026-12-13 "口から攻撃してる感じの迫力が足りへん") the shot hits like a blow: a short hit-stop on release,
+        // a harder flash, shake and lens kick, and a blast of ink out of the mouth, a ring flung sideways and a cone thrown
+        // after the ball (sakurai: hit-stop and an effect that spreads from the point of impact sell the force)
+        if (!reduce) {
+          FIN.hsEnd = performance.now() + 75; FIN.fl = Math.max(FIN.fl, 0.6); FIN.shake = Math.max(FIN.shake, 1.15); FIN.kickF = Math.max(FIN.kickF, 0.55);
+          const S = LY.sealSize, m = FIN.b0;
+          for (let q = 0; q < 64; q++) { const th = q / 64 * Math.PI * 2 + R0() * 0.2, sp = (1.6 + 2.4 * R0()) * S;
+            spawnInk(m.x, m.y, m.z, Math.cos(th) * sp, (0.3 + 0.4 * R0()) * S, Math.sin(th) * sp, S * (1.2 + 0.9 * R0()), 1.1 + 0.7 * R0()); }
+          for (let q = 0; q < 48; q++) { rndUnit(_v); const sp = (2.5 + 4 * R0()) * S;
+            spawnInk(m.x, m.y, m.z, _v.x * 1.4 * S, sp, _v.z * 1.4 * S, S * (1.0 + 0.8 * R0()), 0.9 + 0.6 * R0()); }
+        }
       }
       const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 2.2), span = FIN_BURST - FIN_LA;
       FIN.ballP.lerpVectors(FIN.b0, FIN.b1, ease(a / (span - FIN_HANG)));
@@ -5415,7 +5559,26 @@ async function boot() {
           const ru = Math.min(1, Math.max(0, (g - FIN_RUSH[0]) / (FIN_RUSH[1] - FIN_RUSH[0]))), rush = (1 - Math.pow(1 - ru, 3)) * (1 - smooth(FIN_BURST + 0.8, FIN_BURST + 2.6, g));
           _tgB.set(LY.seal.x, LY.seal.y + S * 0.35, LY.seal.z - 0.4);
           _tgB.y += S * 0.03 * Math.sin((g - FIN_RUSH[1]) * 1.9) * smooth(FIN_RUSH[1], FIN_RUSH[1] + 0.6, g);   // breathing
-          _tgB.y += S * 0.45 * smooth(FIN_LA, FIN_LA + 0.18, g) * (1 - smooth(FIN_LA + 0.5, FIN_LA + 1.6, g));   // the recoil of the shot
+          // (w91, owner 2026-12-13 "たまはくまでの動きがきもい"; frames w91 b: a still head leaves the body lying on its own
+          // path, and the rush went straight up, so for 5 s the body hung under the head like a rope) the rush swoops in
+          // from low on one side, runs across the view and curls up into its mark: held still, the body keeps that S
+          if (g < FIN_RUSH[0]) FIN.rsS = 0;
+          else if (!FIN.rsS) { _w.subVectors(camera.position, _tgB).cross(worldUp); FIN.rsS = _w.dot(_v.subVectors(P[0], _tgB)) > 0 ? 1 : -1; }
+          if (FIN.rsS && ru < 1) {
+            _w.subVectors(camera.position, _tgB).cross(worldUp).setY(0).normalize().multiplyScalar(FIN.rsS);   // across the view, on the side it comes from
+            // out to the side and down, under the mark, a little past it, and up into it from below (ends on the mark, rising)
+            const e = 1 - Math.pow(1 - ru, 2);
+            _tgB.addScaledVector(_w, S * 1.6 * (1 - e) * (1 - 1.6 * e)).addScaledVector(worldUp, -S * 1.0 * Math.sin(Math.PI * e));
+          }
+          // the shot: a short thrust up as the ball leaves, then the kick of it pushes the head back down a little
+          // (w93b, owner 2026-12-14 "上向いて反動で全体的に高度下がるはず", then "玉はくときの動きがおかしい…迫力のあるかっこいいものに")
+          // the shot in three beats: the crouch (0.6 s: the head sinks and draws back, away from where it faces, as it fills),
+          // the strike (0.2 s: the snout snaps to the sky and the head drives up into the release) and the kick (the whole
+          // body is thrown down, on the shown spine below). Measured (jit_r): the head's own pitch of 35-49 deg read as level
+          // on screen (the 2x head's snout sits below its axis), so the strike takes the snout to 80 deg (the facing below)
+          { const wu = smooth(FIN_LA - 1.0, FIN_LA - 0.4, g), st = smooth(FIN_LA - 0.35, FIN_LA - 0.05, g), off = 1 - smooth(FIN_LA + 0.1, FIN_LA + 1.3, g);
+            _tgB.y += S * (-0.16 * wu * (1 - st) + 0.12 * st) * off;
+            if (FIN.chH) _tgB.addScaledVector(FIN.chH, -S * 0.14 * wu * (1 - st) * off); }
           out.lerp(_tgB, rush);
         }
         // (w52, owner: no coil) it draws an S up across the full moon, rears back, then lunges at the lens and roars
@@ -5468,11 +5631,10 @@ async function boot() {
   const _tgB = new THREE.Vector3(), ASC_OUT = 2.2, ASC_END = 14.55;   // (墨龍 12) was 10.5
   function dragonTargetRoom(t, out) {
     if (state.mode === 'section') {
-      const h = lamps[state.section].home;
-      _v.set(LY.T0.x - h.x, 0, LY.T0.z + LY.R - h.z).normalize();   // lantern -> camera side
-      const back = LY === LAYOUTS.tall ? 9.5 : 7.0;   // keep the head small in the close-up
-      return out.set(h.x - _v.x * back + _v.z * Math.cos(t * 0.6) * 2.6, h.y - 0.4 + Math.sin(t * 1.1) * 0.7,
-        h.z - _v.z * back - _v.x * Math.cos(t * 0.6) * 2.6 + Math.sin(t * 0.6) * 0.8);
+      // (w93b, owner 2026-12-14 "選択したときの待機がおかしい。ずっと奥で変な動きしてる", then of a rest beside it "回りこむ動きが
+      // 変・止まり方・姿勢が変") it keeps swimming the ring it swam while the lantern was being chosen (the owner: "選択するまでの
+      // 動きはよくなった"), carried straight on; the ring's centre is set 3.4 back from the lens (at 1.6 the body filled the close-up: measured w93_sec d)
+      D.lock = state.section; return orbitLamp(state.section, out, 0, 0.8, 1.15);   // (w93c, owner "まだあんどんのまわりまわれてない": set 3.4 back it only circled behind) round the lantern itself, on a ring shallow toward the lens (0.8 deep, 1.15 wide: the camera is pulled back in sectionPose so the whole ring is in frame, w93_sec h)
     }
     if (state.mode === 'room') {
       // keyboard: a lantern's button has the focus -> circle that lantern
@@ -5509,14 +5671,19 @@ async function boot() {
         FIN.spit = gS < 0 ? 0 : smooth(FIN_LA - 1.7, FIN_LA - 1.4, gS) * (1 - smooth(FIN_LA + 0.5, FIN_LA + 1.0, gS));
         // (w87i, measured w87i_rush_probe: at its mark the head still ran 1.5-2.8 u/s, round the swirl and at the steering's
         // floor speed) it hangs still from the end of the rush to the shot: no swirl, no floor speed
-        FIN.hold = gS < 0 ? 0 : smooth(FIN_RUSH[1] - 0.25, FIN_RUSH[1] + 0.3, gS) * (1 - smooth(FIN_LA - 0.05, FIN_LA + 0.2, gS)); }
-      const swirl = (state.mode === 'section' ? 0.3 : D.wander ? 0.2 : 0.9) * (D.lock >= 0 ? 0.08 : 1) * (1 - FIN.pose) * (1 - (FIN.hold || 0));   // (w80) small circles on the idle path knotted the body
+        FIN.hold = gS < 0 ? 0 : smooth(FIN_RUSH[1] - 0.25, FIN_RUSH[1] + 0.3, gS) * (1 - smooth(FIN_LA + 0.5, FIN_LA + 1.6, gS)); }   // (w93, owner "玉はく瞬間にがくがく"; measured w93_jit: letting go at the shot brought the swirl and floor speed back in 0.25 s, the head went from still to 5 u/s and reversed on screen) it keeps hanging through the shot and lets go slowly after
+      // (w91) at a chosen lantern the head comes to rest like in the finale's hold: no swirl and no floor speed (the floor
+      // speed kept it circling its mark, which wound the body round the lantern)
+      const lkH = (D.lock >= 0 && state.mode === 'room' && orb.grabT < 0) || state.mode === 'section' ?   // (w93b) and at its rest in a section   // (w91 kenshou) not in a section close-up, where D.lock stays set
+ 1 - smooth(0.8, 2.6, h.distanceTo(tgtOut)) : 0;
+      const HO = Math.max(FIN.hold || 0, lkH);
+      const swirl = (state.mode === 'section' ? 0 : D.wander ? 0.2 : 0.9) * (D.lock >= 0 ? 0 : 1) * (1 - FIN.pose) * (1 - HO);   // (w80) small circles on the idle path knotted the body
       tgtOut.x += Math.cos(t * 1.3) * swirl; tgtOut.y += Math.sin(t * 1.9) * swirl * 0.5; tgtOut.z += Math.sin(t * 1.3) * swirl;
       desired.subVectors(tgtOut, h);
       const dist = desired.length();
       let maxS = state.ascendT >= 0 ? 17 : 15;
       if (D.dash > 0) { D.dash -= dt; maxS *= 1.3; }
-      desired.multiplyScalar(dist > 1e-4 ? Math.min(maxS, dist * (3.0 + 3.0 * (FIN.hold || 0)) + 1.3 * (1 - (FIN.hold || 0))) / dist : 0);
+      desired.multiplyScalar(dist > 1e-4 ? Math.min(maxS, dist * (3.0 + 3.0 * HO) + 1.3 * (1 - HO)) / dist : 0);
       if (FIN.path > 0.001 && dt > 0) {
         if (FIN.tpOk) FIN.tv.subVectors(tgtOut, FIN.tp).divideScalar(dt); else FIN.tv.set(0, 0, 0);
         if (FIN.tv.length() > 22) FIN.tv.setLength(22);   // (w55) a jump of the target is not a speed
@@ -5526,7 +5693,7 @@ async function boot() {
       } else FIN.tpOk = false;
       { // (w55) turn-rate limit: the flight may change direction by at most ~3 deg a frame (180 deg/s), speed is free
         const v0 = D.vel.length(); _q.copy(D.vel);
-        D.vel.lerp(desired, 1 - Math.exp(-dt * ((D.dash > 0 ? 6 : 3.6) + 28 * FIN.atk + 9 * FIN.spit + 5 * (FIN.hold || 0))));   // (gain 6.7, rate 31.6: overdamped, so the head does not overshoot the release and back into its neck)
+        D.vel.lerp(desired, 1 - Math.exp(-dt * ((D.dash > 0 ? 6 : 3.6) + 28 * FIN.atk + 9 * FIN.spit + 5 * HO)));   // (gain 6.7, rate 31.6: overdamped, so the head does not overshoot the release and back into its neck)
         const v1 = D.vel.length();
         if (v0 > 0.5 && v1 > 0.5 && !reduce) {
           const ca = Math.max(-1, Math.min(1, _q.dot(D.vel) / (v0 * v1))), ang = Math.acos(ca), mx = 3.2 * dt * (1 + 30 * FIN.atk + 4 * FIN.spit);   // (w87b) the draw-back and the release reverse the head: no turn limit there
@@ -5579,6 +5746,14 @@ async function boot() {
       { const ub = i / (N - 1), big = DS * 0.900 * shapeK * smooth(0.18, 0.42, ub) * (1 - 0.45 * smooth(0.7, 1, ub)) * (1 - 0.4 * sp * (1 - atkK)) * (1 + 0.3 * (FIN.wind || 0) - 0.35 * (FIN.lun || 0)) * sdA, ph = D.phase * 0.22 - ub * 8.4823;   // (墨龍 16 w70) the long S
         Pd[i].addScaledVector(side, Math.sin(ph) * big).addScaledVector(worldUp, Math.cos(ph * 0.8 + 1.0) * big * 0.45); }
     }
+    // (w93b) the body carries the shot: it sinks with the crouch (0.35 DS, given back in the strike) and, as the ball
+    // leaves, all of it is thrown down at once (the head most, the tail half as much), deepest ~0.15 s after the shot
+    // (~0.95 DS) and floating back over ~1.5 s. On the shown spine only, so the chain that follows the head is not jolted,
+    // and the lens (which follows P) does not ride the kick
+    if (!reduce && orb.grabT >= 0 && state.ascendT >= 0) { const gk = U.uTime.value - orb.grabT, ak = gk - FIN_LA;
+      const cr = -0.35 * smooth(FIN_LA - 1.0, FIN_LA - 0.4, gk) * (1 - smooth(FIN_LA - 0.35, FIN_LA, gk));
+      const kk = ak > 0 && ak < 3 ? -1.3 * (1 - Math.exp(-ak * 18)) * Math.exp(-ak * 1.8) : 0, dy = DS * (cr + kk);
+      if (dy) for (let i = 0; i < N; i++) Pd[i].y += dy * (1 - 0.5 * i / (N - 1)); }
     // up vector leans into turns a little
     headUp.copy(worldUp).addScaledVector(side, Math.sin(D.phase * 0.5) * 0.15 * (1 - poseK)).normalize();
     // (w87b) no roll, no twist: the frame's up is the view's up while it crosses the moon; in the attack the neck rises under
@@ -5611,6 +5786,17 @@ async function boot() {
       const w = smooth(1.22, 1.34, intro.T) * (1 - smooth(1.46, 1.56, intro.T));   // three-quarter view, eased off before the lens
       if (w > 0) F.lerp(_v.subVectors(camera.position, Pd[0]).normalize(), w * 0.65).normalize();
     }
+    // (w93, owner: the wait at a lantern "もっとかっこよく") circling the lantern it keeps an eye on the flame, and now and then
+    // turns its gaze on the viewer (a ~14 s cycle); half way, so it still faces along its flight
+    let gzW = 0;
+    const gzI = state.mode === 'section' ? state.section : state.mode === 'room' && orb.grabT < 0 ? D.lock : -1;   // (w93b) and at the rest in a section
+    if (!reduce && !intro.drive && gzI >= 0 && lamps[gzI]) {
+      const c = lamps[gzI].world, u = performance.now() / 1000 - orbT;
+      gzW = (1 - smooth(1.0, 2.6, Pd[0].distanceTo(c))) * smooth(0.3, 1.2, u);
+      if (gzW > 0) { const gl = smooth(-0.3, 0.3, Math.sin(u * 0.45 - 1.2));
+        _v.subVectors(c, Pd[0]).normalize(); _w.subVectors(camera.position, Pd[0]).normalize(); _v.lerp(_w, 0.75 * gl).normalize();
+        F.lerp(_v, 0.45 * gzW).normalize(); }
+    }
     // (w87f, owner 2026-12-12: at the launch the head hung upside down) it rears: the snout turns to the sky as it spits the ball
     if (!reduce && orb.grabT >= 0 && state.ascendT >= 0) {
       // (measured: the snout leaned at the lens, fz 0.8, and from below it read as looking down; 1.3 s on it dived, fy -0.97)
@@ -5619,9 +5805,9 @@ async function boot() {
       // (w87g, measured: the side was picked again every frame from the turning head, so it flipped and the head whipped
       // round, fx +0.82 to -0.75 in 0.8 s) the side is chosen once, when the turn starts, and kept
       if (wL > 0) { _w.subVectors(camera.position, Pd[0]).cross(worldUp).normalize();
-        if (!FIN.lsS) FIN.lsS = _w.dot(F) < 0 ? -1 : 1;
+        if (!FIN.lsS) FIN.lsS = _w.dot(FIN.chH || F) < 0 ? -1 : 1;   // (w91, measured Fy 0.97 at +1 s: taken from the spine, the side was the opposite of the charge's profile, so the head swung over the top) the charge's side
         _w.multiplyScalar(FIN.lsS);
-        F.lerp(_v.copy(worldUp).addScaledVector(_w, 0.6).normalize(), 0.9 * wL).normalize(); }
+        F.lerp(_v.copy(worldUp).addScaledVector(_w, 0.85).normalize(), wL).normalize(); }   // (w91) 0.6/0.9 -> 0.85/1: straight up, seen from the low lens, the head showed only its throat and crown
       else FIN.lsS = 0;
     }
     if (!reduce && FIN.roarD > 0 && orb.grabT >= 0 && state.ascendT >= 0) {   // (w54) the roar: head to the sky
@@ -5650,10 +5836,16 @@ async function boot() {
     if (!reduce && orb.grabT >= 0 && state.ascendT >= 0) {   // (w78) owner: in the charge the head swung down and round at the lens; it keeps its snout raised to the sky it fires into
       // (w87i) from the end of the rush: it hangs still there, so the facing can no longer come from its motion; the heading
       // it arrived with is kept (taken once) and the snout raised, held through the gather and the shot
-      const gC = U.uTime.value - orb.grabT, w = smooth(FIN_RUSH[1] - 0.35, FIN_RUSH[1] + 0.3, gC) * (1 - smooth(FIN_LA + 0.4, FIN_LA + 1.2, gC));
+      const gC = U.uTime.value - orb.grabT, w = smooth(FIN_RUSH[1] - 0.35, FIN_RUSH[1] + 0.3, gC) * (1 - smooth(FIN_LA + 1.5, FIN_LA + 2.3, gC));   // (w93b) held through the kick
       if (w > 0) {
-        if (!FIN.chH) { _v.set(F.x, 0, F.z); const hl = _v.length(); FIN.chH = hl > 1e-3 ? _v.multiplyScalar(1 / hl).clone() : new THREE.Vector3(0, 0, 1); }
-        _v.copy(FIN.chH).addScaledVector(worldUp, 0.7).normalize(); F.lerp(_v, w).normalize();
+        // (w91, frames w91 a: the kept heading pointed away from the lens, so the charge and the shot showed the back of
+        // the head) the heading is across the view (a profile), on the side it already faces; the snout rises into the shot
+        if (!FIN.chH) { _v.subVectors(camera.position, Pd[0]).cross(worldUp).setY(0); const hl = _v.length();
+          FIN.chH = hl > 1e-3 ? _v.multiplyScalar((_v.dot(F) < 0 ? -1 : 1) / hl).clone() : new THREE.Vector3(1, 0, 0); }
+        // (w93b) the snout's pitch: 35 deg in the hold, down to 20 in the crouch, snapped to 80 in the strike, held while the
+        // ball climbs and eased to 55
+        const pr = THREE.MathUtils.degToRad(35 - 15 * smooth(FIN_LA - 1.1, FIN_LA - 0.5, gC) + 62 * smooth(FIN_LA - 0.55, FIN_LA - 0.2, gC) - 27 * smooth(FIN_LA + 0.8, FIN_LA + 1.6, gC));   // led ~0.3 s: measured (jit_s), the spring and the turn cap put the head 0.35 s behind it
+        _v.copy(FIN.chH).multiplyScalar(Math.cos(pr)).addScaledVector(worldUp, Math.sin(pr)); F.lerp(_v, w).normalize();
       }
     }
     // (w87g2, owner "がたがた変なかくかくした動き"; cause probe w87g_jerk_probe: in the charge and the spit the wanted facing
@@ -5675,7 +5867,18 @@ async function boot() {
     }
     if (!FIN.hF) FIN.hF = new THREE.Vector3();
     FIN.hF.copy(F); FIN.hFok = !intro.drive;
-    const yb = _w.copy(body.N[0]); if (FIN.atk > 0 && FIN.rB) yb.lerp(FIN.rB, FIN.atk);   // (w87b) the head itself stays upright in the view
+    const yb = _w.copy(body.N[0]);
+    // (w93, owner "吐くときに…がくがくぶるぶる"; probe w93_jit: at the launch the facing was smooth but the head rolled almost a full
+    // turn round its snout in 0.3 s, the spine's normal twisting as the neck curled) in the finale the crown keeps to the sky,
+    // eased, and gives back to the spine only where the snout points near straight up or down
+    const finU = !reduce && orb.grabT >= 0 && state.ascendT >= 0;
+    if ((finU || gzW > 0) && !intro.drive && dt > 0) {   // (w93) also at a lantern, where the head looks down at the flame
+      const wU = (finU ? smooth(0.1, 0.6, U.uTime.value - orb.grabT) : gzW) * (1 - smooth(0.88, 0.97, Math.abs(F.y)));
+      if (!FIN.hU) FIN.hU = yb.clone();
+      _v.copy(worldUp).addScaledVector(F, -F.y).normalize().multiplyScalar(wU).addScaledVector(yb, 1 - wU).normalize();
+      FIN.hU.lerp(_v, 1 - Math.exp(-dt * 10)).normalize(); yb.copy(FIN.hU);
+    } else if (FIN.hU) FIN.hU = null;
+    if (FIN.atk > 0 && FIN.rB) yb.lerp(FIN.rB, FIN.atk);   // (w87b) the head itself stays upright in the view
     const xb = _q.crossVectors(yb, F).normalize(); yb.crossVectors(F, xb).normalize();
     basis.makeBasis(xb, yb, F);
     head.quaternion.setFromRotationMatrix(basis);
@@ -6177,6 +6380,7 @@ async function boot() {
     if (dt <= 0) return;
     const orbHold = ORB && ORB.paused && intro.state !== 'playing';   // (test only) hold the dragon still, keep drawing so the view can turn
     if (!orbHold) U.uTime.value += dt;
+    if (!orbHold && !reduce && orb.grabT >= 0 && state.ascendT >= 0) orb.grabT -= dt * (finRate(U.uTime.value - orb.grabT) - 1);   // (w92) owner "ためる時間ちょっとながいかも": the hold runs faster, every finale beat keeps its order
     try {
       if (!orbHold) step(dt, U.uTime.value);
       if (ORB) orbitCam();   // (test only, ?orbit=1) free look around the dragon
@@ -6476,7 +6680,7 @@ async function boot() {
     get audio() { return { state: sound.state, enabled: sound.enabled, built: !!sound.ctx, liveVoices: sound.voices, nodes: sound.nodeNames(), lastEvents: sound.lastEvents.slice(), peakDb: sound.peakDb() }; },
     get fps() { return Math.round(fps * 10) / 10; },
     get paperK() { return PAPER.k; },
-    _w87: { AUR, INKM, PAPER, scene, FIN, Pd, camera, head, DQ, get g() { return orb.grabT >= 0 ? U.uTime.value - orb.grabT : -1; } },   // (test only) the parts of the paper room, for the capture scripts
+    _w87: { AUR, INKM, PAPER, scene, FIN, Pd, camera, head, DQ, lamps, get g() { return orb.grabT >= 0 ? U.uTime.value - orb.grabT : -1; } },   // (test only) the parts of the paper room, for the capture scripts
     get dpr() { return renderer.getPixelRatio(); },
     get cam() { const r = (v) => [v.x, v.y, v.z].map((x) => Math.round(x * 100) / 100); return { pos: r(cam.pos), tgt: r(cam.tgt), lift: Math.round(cam.lift * 100) / 100, fly: !!cam.fly }; },
     get reduce() { return reduce; },
