@@ -18,11 +18,10 @@ HTML = r"""<!doctype html>
 <meta name="twitter:card" content="summary">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@700;900&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@700;900&display=swap" media="print" onload="this.media='all'">
-<!-- 本文の字（Noto Sans JP）はパソコン・タブレットだけ読む。スマホは端末の字（Android＝Noto Sans CJK、iPhone＝ヒラギノ）で、読み込み後の組み直しを省く -->
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" media="print" onload="this.media='(min-width: 768px)'">
-<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@700;900&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" media="(min-width: 768px)"></noscript>
+<!-- (w93) 龍の間と同じ字：見出しは Yuji Syuku、本文は Shippori Mincho -->
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@400;600;800&family=Yuji+Syuku&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@400;600;800&family=Yuji+Syuku&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@400;600;800&family=Yuji+Syuku&display=swap"></noscript>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='3' fill='%23B3271E' transform='rotate(-4 16 16)'/%3E%3Ctext x='16' y='23' font-size='18' text-anchor='middle' fill='%23FBF3EC' font-family='serif'%3E%E9%81%8A%3C/text%3E%3C/svg%3E">
 <script>document.documentElement.classList.add("js");setTimeout(function(){if(!window.__appReady)document.documentElement.classList.remove("js")},4500)</script>
 <style>
@@ -34,7 +33,7 @@ __STYLE__
 
 <header class="hd">
   <div class="hd-in">
-    <a class="brand" href="#top"><span class="seal" aria-hidden="true">槌</span>槌橋 泰雅</a>
+    <a class="brand" href="#top" aria-label="槌橋 泰雅（いちばん上へ）"><span class="nm">槌橋泰雅</span><img class="seal" src="assets/img/seal.webp" alt="" width="324" height="324"></a>
     <nav class="nav" aria-label="ページ内の目次">
       <a href="#about">自己紹介</a>
       <a href="#works">企画書</a>
@@ -42,6 +41,7 @@ __STYLE__
       <a href="#analysis">分析</a>
       <a href="#approach">進め方</a>
       <a href="#contact">連絡先</a>
+      <a class="to-ryu" href="index.html">墨龍の間へ</a>
     </nav>
   </div>
   <i class="prog" aria-hidden="true"></i>
@@ -50,12 +50,10 @@ __STYLE__
 <main id="main" tabindex="-1">
 <section class="hero" id="top">
   <div class="hero-in">
-    <button class="sho" type="button" aria-label="大字「遊」をもう一度書く">
-      <canvas aria-hidden="true"></canvas>
-      <svg aria-hidden="true" focusable="false"></svg>
-      <span class="hanko" aria-hidden="true">泰雅</span>
-      <span class="hint" aria-hidden="true">押すと、もう一度書く</span>
-    </button>
+    <div class="sho" aria-hidden="true">
+      <img class="yu" src="assets/img/yu_ink.webp" alt="" width="1600" height="1355" fetchpriority="high" decoding="async">
+      <img class="seal" src="assets/img/seal.webp" alt="" width="324" height="324" decoding="async">
+    </div>
     <h1 class="vt">面白さを分析して、<br>自分の手で形にする。</h1>
     <div class="hero-foot">
       <div>
@@ -69,7 +67,7 @@ __STYLE__
 
 <section class="band tint" id="about">
   <div class="in">
-    <div class="sh">
+    <div class="sh" data-k="人となり">
       <div class="rule"></div>
       <h2>自己紹介</h2>
     </div>
@@ -94,7 +92,7 @@ __STYLE__
 
 <section class="band" id="works">
   <div class="in">
-    <div class="sh">
+    <div class="sh" data-k="企画">
       <div class="rule"></div>
       <h2>企画書</h2>
       <p>どちらも全ページをPDFで公開しています。</p>
@@ -142,7 +140,7 @@ __STYLE__
 
 <section class="band tint" id="tools">
   <div class="in">
-    <div class="sh">
+    <div class="sh" data-k="道具">
       <div class="rule"></div>
       <h2>つくったツール</h2>
       <p>5本とも、まず自分で使う道具として作りました。</p>
@@ -314,7 +312,7 @@ __STYLE__
 <section class="band ink" id="analysis">
   <div class="in narrow">
   <div class="an-txt">
-    <div class="sh">
+    <div class="sh" data-k="分析">
       <div class="rule"></div>
       <h2>『イナズマイレブン 英雄たちのヴィクトリーロード』 — 必殺技はなぜ報酬として機能するのか</h2>
     </div>
@@ -327,7 +325,7 @@ __STYLE__
 
 <section class="band tint" id="approach">
   <div class="in">
-    <div class="sh">
+    <div class="sh" data-k="進め方">
       <div class="rule"></div>
       <h2>仕事の進め方</h2>
     </div>
@@ -368,7 +366,7 @@ __STYLE__
       <p>本サイトで紹介している『ブロスタ』のピック提案ツールは、個人が制作した非公式のファンコンテンツです。Supercell とは一切関係がなく、Supercell による承認・後援を受けたものではありません。ゲーム内の名称・画像等の権利はすべて Supercell Oy に帰属します。</p>
       <p>This material is unofficial and is not endorsed by Supercell. For more information see Supercell&rsquo;s Fan Content Policy: <a href="https://www.supercell.com/fan-content-policy" target="_blank" rel="noopener noreferrer">www.supercell.com/fan-content-policy</a></p>
       <p>ダメージ計算・Pokémon GO のツールは個人が制作した非公式のツールで、株式会社ポケモン・任天堂・クリーチャーズ・ゲームフリーク・Scopely とは関係がなく、承認を受けたものではありません。©Pokémon/Nintendo/Creatures/GAME FREAK　ポケットモンスター・ポケモン・Pokémonは任天堂・クリーチャーズ・ゲームフリークの商標です。Pokémon GO：©Scopely Explore</p>
-      <p>最初の画面の「遊」の字は、衡山毛筆フォント草書（青柳衡山）を使っています。</p>
+      <p>最初の画面の「遊」は、衡山毛筆フォント草書（青柳衡山）の字形と書き順をもとに描き起こしたものです。目次で移るときに浮かぶ字も同じフォントを使っています。</p>
       <p>その他、本サイトに掲載している各社の作品名・サービス名は、各権利者の商標または登録商標です。</p>
     </div>
   </div>
@@ -384,10 +382,11 @@ import hashlib
 V = os.path.join(SRC, "vendor")
 APP = (";" + chr(10)).join([
     io.open(os.path.join(V, "lenis.min.js"), encoding="utf-8").read(),
-    "window.HERO_GLYPH=" + io.open(os.path.join(SRC, "hero_glyph.json"), encoding="utf-8").read() + ";window.SECTION_GLYPHS=" + io.open(os.path.join(SRC, "section_glyphs.json"), encoding="utf-8").read(),
+    "window.SECTION_GLYPHS=" + io.open(os.path.join(SRC, "section_glyphs.json"), encoding="utf-8").read(),
+    "window.YU_PATH=" + io.open(os.path.join(SRC, "yu_path.json"), encoding="utf-8").read(),
     io.open(os.path.join(SRC, "src", "site.js"), encoding="utf-8").read()])
 # GSAP と墨のカーソルは別のファイル（読み込みが落ち着いてから site.js が読み込む）
-MOT = (";" + chr(10)).join([io.open(os.path.join(V, f), encoding="utf-8").read() for f in ["gsap.min.js", "ScrollTrigger.min.js", "SplitText.min.js"]] + [io.open(os.path.join(SRC, "src", f), encoding="utf-8").read() for f in ["fluid.js"]] + [io.open(os.path.join(SRC, "src", "motion.js"), encoding="utf-8").read()])
+MOT = (";" + chr(10)).join([io.open(os.path.join(V, f), encoding="utf-8").read() for f in ["gsap.min.js", "ScrollTrigger.min.js", "SplitText.min.js"]] + [io.open(os.path.join(SRC, "src", "motion.js"), encoding="utf-8").read()])
 io.open(os.path.join(SRC, "motion.js"), "w", encoding="utf-8").write(MOT)
 APP = APP.replace("__MOTV__", hashlib.md5(MOT.encode()).hexdigest()[:8])
 io.open(os.path.join(SRC, "app.js"), "w", encoding="utf-8").write(APP)

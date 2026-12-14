@@ -91,10 +91,8 @@
       scrollTrigger: { trigger: h, start: 'top 85%', once: true } });
   });
 
-  // 図版：額の中で少し遅れて動く（奥行き）
-  document.querySelectorAll('.media .fr img').forEach(function(img){
-    gsap.fromTo(img, { yPercent: -4 }, { yPercent: 4, ease: 'none', scrollTrigger: { trigger: img.closest('.fr'), start: 'top bottom', end: 'bottom top', scrub: true } });
-  });
+  // 図版の奥行き（額の中で上下に動かす）はやめた：拡大が残って図の端が切れるため（w93）
+
 
   // 進め方の漢数字：筆で引くように左から現れる
   document.querySelectorAll('.card .n').forEach(function(n){

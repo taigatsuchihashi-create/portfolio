@@ -81,24 +81,73 @@
     el.replaceWith(s);
   });
 
-  /* ---------- 図版を襖の枠に入れる ---------- */
+  /* ---------- 図版を襖の枠に入れる：縁と金の引手のついた二枚の襖。見えたら少しだけ開いて、ひと呼吸おいて左右へ引かれる ---------- */
   document.querySelectorAll('.media figure').forEach(function(f){
     var img = f.querySelector('img'); if(!img || img.parentElement.classList.contains('fr')) return;
     var fr = document.createElement('div'); fr.className = 'fr'; img.replaceWith(fr); fr.appendChild(img);
+    fr.insertAdjacentHTML('beforeend', '<span class="fs l" aria-hidden="true"><i></i></span><span class="fs r" aria-hidden="true"><i></i></span><span class="seam" aria-hidden="true"></span>');
+    // 遊び：図版を押すと、襖が閉まって（トン）また開く
+    var busy = false;
+    fr.addEventListener('animationend', function(e){ if(e.target.classList.contains('r')) fr.classList.add('open'); });
+    fr.addEventListener('click', function(){
+      if(busy || reduce || !f.classList.contains('is-visible')) return; busy = true;
+      fr.classList.remove('again', 'open'); fr.classList.add('shut');
+      setTimeout(function(){ fr.classList.add('thud'); }, 420);
+      setTimeout(function(){ fr.classList.remove('shut', 'thud'); void fr.offsetWidth; fr.classList.add('again'); }, 760);
+      setTimeout(function(){ busy = false; }, 2600);
+    });
   });
 
-  /* ---------- 節の扉の大字（薄い墨）。少し遅れて動く ---------- */
-  var SG = window.SECTION_GLYPHS || {}, wms = [];
-  Object.keys(SG).forEach(function(id){
-    var sec = document.getElementById(id); if(!sec || !sec.classList.contains('band')) return;
-    var w = document.createElement('div'); w.className = 'wm'; w.setAttribute('aria-hidden', 'true');
-    w.innerHTML = '<svg viewBox="0 0 1000 1000" focusable="false"><path d="' + SG[id] + '"/></svg>';
-    sec.insertBefore(w, sec.firstChild); wms.push(w);
-  });
-  if(!reduce && wms.length) onScroll(function(){
-    wms.forEach(function(w){ var r = w.parentNode.getBoundingClientRect(); if(r.bottom < 0 || r.top > innerHeight) return;
-      w.style.transform = 'translateY(' + ((r.top - innerHeight * .3) * -0.12).toFixed(1) + 'px)'; });
-  });
+  /* ---------- 遊び：紙のどこかを押すと、そこに墨が一滴落ちて、にじんで、ゆっくり乾いて消える ---------- */
+  (function(){
+    if(reduce) return;
+    var c = null, x = null, drops = [], raf = 0, dpr = Math.min(2, window.devicePixelRatio || 1);
+    var size = function(){ c.width = Math.round(innerWidth * dpr); c.height = Math.round(innerHeight * dpr); };
+    var blob = function(cx0, cy0, R, seed, k){
+      x.beginPath();
+      for(var j = 0; j <= 28; j++){
+        var a = j / 28 * Math.PI * 2, n = Math.sin(a * 3 + seed) * 0.09 + Math.sin(a * 5 + seed * 2.3) * 0.06 + Math.sin(a * 9 + seed * 4.1) * 0.03;
+        var rr = R * k * (1 + n), px = cx0 + Math.cos(a) * rr, py = cy0 + Math.sin(a) * rr;
+        j ? x.lineTo(px, py) : x.moveTo(px, py);
+      }
+      x.closePath(); x.fill();
+    };
+    var draw = function(now){
+      x.clearRect(0, 0, c.width, c.height);
+      drops = drops.filter(function(d){ return now - d.t < 3600; });
+      drops.forEach(function(d){
+        var age = (now - d.t) / 1000, sy = (d.y0 - scrollY) * dpr, sx0 = d.x * dpr;
+        var a = age < 1.1 ? 1 : Math.max(0, 1 - (age - 1.1) / 2.4);
+        var g = Math.min(1, age / 0.22); g = 1 - Math.pow(1 - g, 3);
+        // にじみ：外へ薄く広がる輪
+        x.fillStyle = 'rgba(20,17,15,' + (0.16 * a).toFixed(3) + ')'; blob(sx0, sy, d.R * dpr, d.s + 1, g * (1.25 + Math.min(0.5, age * 0.4)));
+        x.fillStyle = 'rgba(20,17,15,' + (0.86 * a).toFixed(3) + ')'; blob(sx0, sy, d.R * dpr, d.s, g);
+        d.sp.forEach(function(p){
+          if(age < p.at) return;
+          var h = Math.min(1, (age - p.at) / 0.12);
+          x.fillStyle = 'rgba(20,17,15,' + (0.8 * a).toFixed(3) + ')';
+          blob(sx0 + Math.cos(p.a) * p.d * h * dpr, sy + Math.sin(p.a) * p.d * h * dpr, p.r * dpr, p.s, 1);
+        });
+      });
+      if(drops.length) raf = requestAnimationFrame(draw); else { raf = 0; x.clearRect(0, 0, c.width, c.height); }
+    };
+    document.addEventListener('click', function(e){
+      if(e.button !== 0 || e.target.closest('a,button,input,textarea,select,label,summary,[role="button"],.sho,.media,.pn,.byobu,.hd,#copy')) return;
+      var sel = window.getSelection && String(window.getSelection()); if(sel) return;
+      if(!c){
+        c = document.createElement('canvas'); c.className = 'drop'; c.setAttribute('aria-hidden', 'true'); document.body.appendChild(c);
+        x = c.getContext('2d'); size(); addEventListener('resize', size);
+      }
+      var R = 7 + Math.random() * 6, s = Math.random() * 9, sp = [], n = 5 + (Math.random() * 6 | 0), dir = Math.random() * Math.PI * 2;
+      for(var j = 0; j < n; j++){
+        var a = dir + (Math.random() - 0.5) * 2.2;
+        sp.push({ a: a, d: R * (1.6 + Math.random() * 2.6), r: R * (0.09 + Math.random() * 0.22), s: Math.random() * 9, at: 0.03 + Math.random() * 0.12 });
+      }
+      drops.push({ x: e.clientX, y0: e.clientY + scrollY, R: R, s: s, sp: sp, t: performance.now() });
+      if(drops.length > 14) drops.shift();
+      if(!raf) raf = requestAnimationFrame(draw);
+    });
+  })();
 
   /* ---------- 出てくる動き ---------- */
   var revT = [].slice.call(document.querySelectorAll('.work .body, .about .txt, .tl, .ba > h4, .ba > p, .card, .contact, #analysis .in > p, #analysis .in > .links, footer .in'));
@@ -133,9 +182,9 @@
     if(document.readyState === 'complete') idle(); else addEventListener('load', idle);
   })();
 
-  /* ---------- 大字「遊」を書く ---------- */
-  var G = window.HERO_GLYPH, sho = document.querySelector('.sho');
-  var h1 = document.querySelector('h1.vt'), foot = document.querySelector('.hero-foot'), hanko = document.querySelector('.hanko'), hero = document.querySelector('.hero');
+  /* ---------- 最初の画面：墨龍の間の幕開けと同じ「遊」と落款。墨が紙にしみて字が締まり、判を押す ---------- */
+  var sho = document.querySelector('.sho');
+  var h1 = document.querySelector('h1.vt'), foot = document.querySelector('.hero-foot'), hero = document.querySelector('.hero');
   // 見出しを1文字ずつに（<br> は残す）
   if(h1){
     var i = 0, frag = document.createDocumentFragment();
@@ -151,153 +200,112 @@
     if(h1) h1.classList.add('go');
     if(foot) foot.classList.add('go');
   }
-  if(!G || !sho){ finishText(); return; }
-  setTimeout(finishText, 9000);   // 保険：演出が途中で止まっても本文は必ず見せる
-
-  var NS = 'http://www.w3.org/2000/svg', S = G.size;
-  var svg = sho.querySelector('svg');
-  svg.setAttribute('viewBox', '0 0 ' + S + ' ' + S);
-  var defs = '<defs>' +
-    '<filter id="rough" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="9"/></filter>' +
-    '<filter id="bleed" x="-30%" y="-30%" width="160%" height="160%"><feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="3" seed="9" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="60" result="d"/><feGaussianBlur in="d" stdDeviation="16"/></filter>' +
-    '<mask id="yuM" maskUnits="userSpaceOnUse" x="0" y="0" width="' + S + '" height="' + S + '"><rect width="' + S + '" height="' + S + '" fill="#000"/><g id="yuStrokes" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"></g><rect id="yuAll" width="' + S + '" height="' + S + '" fill="#fff" opacity="0"/></mask>' +
-    '</defs>';
-  svg.innerHTML = defs +
-    '<g class="wash" filter="url(#bleed)"><path d="' + G.glyph + '"/></g>' +
-    '<path class="glyph" d="' + G.glyph + '" mask="url(#yuM)" filter="url(#rough)"/>';
-  var wash = svg.querySelector('.wash'), gStrokes = svg.querySelector('#yuStrokes'), all = svg.querySelector('#yuAll');
-  var strokes = G.strokes.map(function(s){
-    var p = document.createElementNS(NS, 'path'); p.setAttribute('d', s.d); p.setAttribute('stroke-width', s.w);
-    gStrokes.appendChild(p); var L = p.getTotalLength(); p.style.strokeDasharray = L + ' ' + (L + 10); p.style.strokeDashoffset = L;
-    return { el: p, L: L, w: s.w };
-  });
-
-  /* 墨の飛沫（キャンバス）：飛んで、止まったら紙に残る */
-  var cv = sho.querySelector('canvas'), ctx = cv.getContext('2d'), dpr = Math.min(2, devicePixelRatio || 1);
-  var stain = document.createElement('canvas'), sctx = stain.getContext('2d');
-  var drops = [], leaf = [], W = 0, H = 0, scale = 1, off = 0;
-  function size(){
-    dpr = Math.min(2, devicePixelRatio || 1);
-    var r = cv.getBoundingClientRect(), nw = Math.round(r.width * dpr), nh = Math.round(r.height * dpr);
-    if(nw === cv.width && nh === cv.height) return;
-    var keep = null;
-    if(stain.width && stain.height){ keep = document.createElement('canvas'); keep.width = stain.width; keep.height = stain.height; keep.getContext('2d').drawImage(stain, 0, 0); }
-    W = r.width; H = r.height;
-    [cv, stain].forEach(function(c){ c.width = nw; c.height = nh; });
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if(keep) sctx.drawImage(keep, 0, 0, W, H);
-    scale = (W / 1.44) / S; off = W * (0.22 / 1.44);
-    kick();
-  }
-  size(); addEventListener('resize', size);
-  function toPx(x, y){ return [off + x * scale, off + y * scale]; }
-  function ink(a){ return 'rgba(27,25,22,' + a + ')'; }
-  function splash(x, y, power, dir){
-    var n = Math.round(4 + power * 14);
-    for(var k = 0; k < n; k++){
-      var big = Math.pow(Math.random(), 2.8), ang = (dir != null ? dir + (Math.random() - .5) * 2.2 : Math.random() * 6.283);
-      var sp = (1 + Math.random() * 6) * (1.15 - big) * (0.5 + power) * scale * 2;
-      drops.push({ x: x, y: y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, r: (0.8 + big * 7.5) * scale * 2.4 * (0.6 + power * .6), life: 0, a: .82 + Math.random() * .18 });
-    }
-  }
-  function stamp(d){
-    sctx.fillStyle = ink(d.a);
-    var sp = Math.hypot(d.vx, d.vy), ang = Math.atan2(d.vy, d.vx);
-    sctx.save(); sctx.translate(d.x, d.y); sctx.rotate(ang);
-    sctx.beginPath(); sctx.ellipse(0, 0, d.r * (1 + Math.min(1.6, sp * .05)), d.r * .85, 0, 0, 6.283); sctx.fill();
-    if(d.r > 3 && Math.random() < .5){ sctx.beginPath(); sctx.arc(d.r * 1.4, d.r * .3, d.r * .35, 0, 6.283); sctx.fill(); }
-    sctx.restore();
-  }
-  for(var q = 0; q < 6; q++) leaf.push({ x: Math.random(), y: Math.random(), s: 1.2 + Math.random() * 2, rot: Math.random() * 6, vr: (Math.random() - .5) * .01, vy: .00004 + Math.random() * .00008, ph: Math.random() * 6, on: 0 });
-  var running = false, heroVisible = true;
-  if('IntersectionObserver' in window) new IntersectionObserver(function(es){ heroVisible = es[0].isIntersecting; if(heroVisible) kick(); }).observe(hero || sho);
-  function frame(){
-    ctx.clearRect(0, 0, W, H);
-    if(stain.width && stain.height) ctx.drawImage(stain, 0, 0, W, H);
-    for(var k = drops.length - 1; k >= 0; k--){
-      var d = drops[k]; d.life++; d.x += d.vx; d.y += d.vy; d.vx *= .86; d.vy = d.vy * .86 + .05 * scale;
-      if(Math.hypot(d.vx, d.vy) < .25 || d.life > 50){ stamp(d); drops.splice(k, 1); continue; }
-      ctx.fillStyle = ink(d.a); ctx.beginPath(); ctx.arc(d.x, d.y, d.r * .8, 0, 6.283); ctx.fill();
-    }
-    // 金箔：ゆっくり漂う
-    var t = performance.now() / 1000;
-    leaf.forEach(function(l){
-      if(l.on <= 0) return; l.y -= l.vy * 16; l.rot += l.vr; if(l.y < -.05) l.y = 1.05;
-      var x = l.x * W, y = l.y * H, a = l.on * (.35 + .25 * Math.sin(t * 1.3 + l.ph));
-      ctx.save(); ctx.translate(x + Math.sin(t * .6 + l.ph) * 8, y); ctx.rotate(l.rot); var ls = Math.min(1, W / 900); ctx.scale(ls, ls);
-      ctx.fillStyle = 'rgba(168,135,58,' + a.toFixed(3) + ')';
-      ctx.beginPath(); ctx.moveTo(-l.s, -l.s * .4); ctx.lineTo(l.s * .7, -l.s * .7); ctx.lineTo(l.s, l.s * .3); ctx.lineTo(-l.s * .3, l.s * .8); ctx.closePath(); ctx.fill(); ctx.restore();
-    });
-    if(running || drops.length || (heroVisible && leaf.some(function(l){ return l.on > 0; }))) requestAnimationFrame(frame); else frameOn = false;
-  }
-  var frameOn = false;
-  function kick(){ if(!frameOn){ frameOn = true; requestAnimationFrame(frame); } }
-
-  function ease(t){ return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
-  var playId = 0, speed = 1;
-  try{ if(localStorage.getItem('yuSeen')) speed = 2.6; localStorage.setItem('yuSeen', '1'); }catch(e){}
-  function play(){
-    var id = ++playId; running = true; kick();
-    if(hanko) hanko.classList.remove('on');
-    all.style.transition = 'none'; all.setAttribute('opacity', '0');
-    strokes.forEach(function(s){ s.el.style.strokeDashoffset = s.L; });
-    sctx.clearRect(0, 0, W, H); drops.length = 0;
-    wash.style.transition = 'none'; wash.style.opacity = 0;
-    leaf.forEach(function(l){ l.on = 0; });
-    var k = 0;
-    function next(){
-      if(id !== playId) return;
-      if(k >= strokes.length){ return end(); }
-      var s = strokes[k], dur = (260 + s.L * 0.9) / speed, t0 = performance.now(), start = s.el.getPointAtLength(0), p0 = toPx(start.x, start.y);
-      var pa = s.el.getPointAtLength(Math.min(s.L, 30)), dir0 = Math.atan2(pa.y - start.y, pa.x - start.x) + Math.PI;
-      splash(p0[0], p0[1], k === 0 ? .6 : .5, dir0);   // 打ち込み：筆を置いた所から、来た向きへ墨が散る
-      (function step(now){
-        if(id !== playId) return;
-        var u = Math.min(1, (now - t0) / dur), e = ease(u), len = s.L * e;
-        s.el.style.strokeDashoffset = (s.L - len).toFixed(1);
-        var pt = s.el.getPointAtLength(len), px = toPx(pt.x, pt.y);
-        if(Math.random() < .06) splash(px[0], px[1], .02, null);       // 筆先のしぶき（まれに）
-        if(u < 1) requestAnimationFrame(step);
-        else { var pe = s.el.getPointAtLength(s.L), pb = s.el.getPointAtLength(Math.max(0, s.L - 30));
-          splash(toPx(pe.x, pe.y)[0], toPx(pe.x, pe.y)[1], .35, Math.atan2(pe.y - pb.y, pe.x - pb.x));   // 払い
-          k++; setTimeout(next, 70 / speed); }
-      })(t0);
-    }
-    function end(){
-      all.style.transition = 'opacity .5s'; all.setAttribute('opacity', '1');       // 筆が届かなかった細部も最後に現れる
-      wash.style.transition = 'opacity 1.6s ease-out'; wash.style.opacity = .13;
-      setTimeout(function(){
-        if(id !== playId) return;
-        if(hanko){ hanko.classList.add('on'); }
-        if(hero){ hero.classList.remove('shake'); void hero.offsetWidth; hero.classList.add('shake'); }
-        var hb = hanko ? hanko.getBoundingClientRect() : null, cb = cv.getBoundingClientRect();
-        if(hb){ var hx = hb.left + hb.width / 2 - cb.left, hy = hb.top + hb.height / 2 - cb.top; splash(hx, hy, .25, null); }
-        leaf.forEach(function(l, j){ setTimeout(function(){ if(id !== playId) return; l.on = 1; kick(); }, 200 + j * 90); });
-        running = false; kick();
-        finishText();
-        window.__shoDone = true; document.dispatchEvent(new Event('sho:done'));   // 書き終わり：ここから墨の流体が広がる（motion.js 側）
-      }, 260);
-    }
-    setTimeout(next, 450 / speed);
-  }
-  if(reduce){
-    strokes.forEach(function(s){ s.el.style.strokeDashoffset = 0; }); all.setAttribute('opacity', '1'); wash.style.opacity = .13;
-    if(hanko) hanko.classList.add('on'); finishText();
-    window.__shoDone = true;
+  function shoDone(){ if(window.__shoDone) return; window.__shoDone = true; document.dispatchEvent(new Event('sho:done')); }
+  if(!sho || reduce){
+    if(sho) sho.classList.add('shown', 'sealed');
+    finishText(); shoDone();
   } else {
-    var started = false;
-    function go(){ if(started) return; started = true; try{ play(); }catch(e){ all.setAttribute('opacity', '1'); finishText(); window.__shoDone = true; document.dispatchEvent(new Event('sho:done')); } }
-    if(document.fonts && document.fonts.ready) document.fonts.ready.then(go); setTimeout(go, 1200);
+    var yu = sho.querySelector('.yu'), P = window.YU_PATH;
+    var body = new Image(), spl = new Image(), started = false, finished = false, loaded = 0;
+    var go = function(){
+      if(started) return; started = true;
+      if(!P || !body.naturalWidth || !spl.naturalWidth){ plainIn(); return; }
+      var begin = function(){ requestAnimationFrame(function(){ requestAnimationFrame(function(){ setTimeout(function(){ write(false); }, 220); }); }); };
+      if(document.hidden){ document.addEventListener('visibilitychange', function v(){ if(!document.hidden){ document.removeEventListener('visibilitychange', v); begin(); } }); } else begin();
+    };
+    // 絵が届かないときは、前と同じように「遊」をにじませて出す
+    var plainIn = function(){
+      sho.classList.add('shown');
+      setTimeout(stamp, 1050);
+      setTimeout(function(){ finishText(); shoDone(); }, 1350);
+    };
+    var stamp = function(){
+      sho.classList.remove('sealed'); void sho.offsetWidth; sho.classList.add('sealed');
+      if(hero){ hero.classList.remove('shake'); void hero.offsetWidth; hero.classList.add('shake'); }
+    };
+    /* 書き順どおりに書く：墨龍の間の幕開けと同じ6画の芯線に沿って、同じ墨の形を筆の速さで出していく */
+    var wCv = null, wCx = null, wMk = null, wMx = null, wSk = null, wSx = null, wRaf = 0;
+    var write = function(again){
+      if(!wCv){
+        wCv = document.createElement('canvas'); wCv.className = 'yu-cv'; wCv.setAttribute('aria-hidden', 'true'); sho.insertBefore(wCv, yu);
+        wMk = document.createElement('canvas'); wSk = document.createElement('canvas');
+      }
+      var r = sho.getBoundingClientRect(), dpr = Math.min(1.25, window.devicePixelRatio || 1);
+      var Wc = Math.max(1, Math.round(r.width * dpr)), Hc = Math.max(1, Math.round(r.height * dpr));
+      wCv.width = wMk.width = wSk.width = Wc; wCv.height = wMk.height = wSk.height = Hc;
+      wCx = wCv.getContext('2d'); wMx = wMk.getContext('2d'); wSx = wSk.getContext('2d');
+      var f = Wc / P.W;
+      // 1画ごとの時間：入りはゆっくり、走りは速く。画と画のあいだは筆が宙を移る
+      var t = 0.12, plan = P.s.map(function(s, i){
+        var L = 0, d = [0];
+        for(var k = 1; k < s.p.length; k++){ L += Math.hypot(s.p[k][0] - s.p[k-1][0], s.p[k][1] - s.p[k-1][1]); d.push(L); }
+        var dur = 0.16 + L / 2300, t0 = t + (i ? (i === 2 || i === 5 ? 0.26 : 0.1) : 0);
+        t = t0 + dur;
+        return { s: s, L: L, d: d, t0: t0, t1: t };
+      });
+      var tEnd = t, tSeal = tEnd + 0.42, tText = tSeal + 0.3, hit = plan.map(function(){ return false; });
+      var ease = function(u){ return u < 0 ? 0 : u > 1 ? 1 : u * u * (3 - 2 * u) * 0.55 + u * 0.45; };
+      var line = function(c, q, upto, w){
+        var p = q.s.p; c.lineWidth = w * f; c.beginPath(); c.moveTo(p[0][0] * f, p[0][1] * f);
+        for(var k = 1; k < p.length; k++){
+          if(q.d[k] <= upto){ c.lineTo(p[k][0] * f, p[k][1] * f); continue; }
+          var a = (upto - q.d[k-1]) / (q.d[k] - q.d[k-1] || 1);
+          c.lineTo((p[k-1][0] + (p[k][0] - p[k-1][0]) * a) * f, (p[k-1][1] + (p[k][1] - p[k-1][1]) * a) * f); break;
+        }
+        if(p.length === 1) c.lineTo(p[0][0] * f + 0.1, p[0][1] * f);
+        c.stroke();
+      };
+      [wMx, wSx].forEach(function(c){ c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = '#000'; });
+      yu.style.transition = 'none'; sho.classList.remove('shown', 'sealed'); sho.classList.add('writing');
+      var last = 0, tt = 0;
+      cancelAnimationFrame(wRaf);
+      var frame = function(now){
+        tt += last ? Math.min(1 / 30, (now - last) / 1000) : 0; last = now;
+        wMx.clearRect(0, 0, Wc, Hc); wSx.clearRect(0, 0, Wc, Hc);
+        plan.forEach(function(q, i){
+          if(tt < q.t0) return;
+          var u = ease((tt - q.t0) / (q.t1 - q.t0));
+          line(wMx, q, u * q.L, q.s.w * 1.55);
+          if(tt >= q.t1){
+            // 筆が紙を離れた瞬間、その画の飛び散りが外へ広がる
+            var g = Math.min(1, (tt - q.t1) / 0.28); g = 1 - Math.pow(1 - g, 3);
+            line(wSx, q, q.L, q.s.w * (1.6 + 5.5 * g));
+            if(!hit[i]){ hit[i] = true; if(q.s.w > 90 && hero){ hero.classList.remove('shake'); void hero.offsetWidth; hero.classList.add('shake'); } }
+          }
+        });
+        wCx.clearRect(0, 0, Wc, Hc);
+        wCx.globalCompositeOperation = 'source-over'; wCx.drawImage(wSk, 0, 0);
+        wCx.globalCompositeOperation = 'source-in'; wCx.drawImage(spl, 0, 0, Wc, Hc);
+        // 書き終えたら、どの画にも届かなかった飛び散りも薄く浮かぶ
+        wCx.globalCompositeOperation = 'source-over';
+        if(tt > tEnd){ wCx.globalAlpha = Math.min(1, (tt - tEnd) / 0.35); wCx.drawImage(spl, 0, 0, Wc, Hc); wCx.globalAlpha = 1; }
+        wMx.globalCompositeOperation = 'source-in'; wMx.drawImage(body, 0, 0, Wc, Hc); wMx.globalCompositeOperation = 'source-over';
+        wCx.drawImage(wMk, 0, 0);
+        if(tt >= tSeal && !sho.classList.contains('sealed')) stamp();
+        if(tt >= tText && !finished){ finished = true; finishText(); shoDone(); }
+        if(tt < tText + 0.1){ wRaf = requestAnimationFrame(frame); return; }
+        // 書き終えた字は元の絵と入れ替える（同じ墨。大きさが変わっても崩れない）
+        sho.classList.add('shown'); sho.classList.remove('writing'); wCv.style.opacity = '0';
+      };
+      wCv.style.opacity = '1';
+      wRaf = requestAnimationFrame(frame);
+    };
+    var onImg = function(){ if(++loaded === 2) go(); };
+    body.onload = spl.onload = onImg; body.onerror = spl.onerror = function(){ loaded = -9; go(); };
+    body.src = 'assets/img/yu_body.webp'; spl.src = 'assets/img/yu_spl.webp';
+    setTimeout(go, 3500);            // 保険：絵が届かなくても先へ
+    setTimeout(finishText, 6000);    // 保険：本文は必ず見せる
+    // 遊び：「遊」を押すと、もう一度書く
+    sho.addEventListener('click', function(){ if(finished && body.naturalWidth && spl.naturalWidth && P) write(true); });
+    sho.style.cursor = 'pointer'; sho.title = 'もう一度書く';
+    /* 字はスクロールで少し遅れて上がり、薄れる */
+    onScroll(function(){
+      var y = scrollY, h = innerHeight;
+      if(y > h * 1.2) return;
+      sho.style.transform = 'translateY(' + (y * 0.16).toFixed(1) + 'px)';
+      sho.style.opacity = Math.max(0, 1 - y / (h * 0.95)).toFixed(3);
+    });
   }
-  sho.addEventListener('click', function(){ if(!reduce) play(); });
-
-  /* 字はスクロールで少し遅れて上がり、薄れる */
-  if(!reduce) onScroll(function(){
-    var y = scrollY, h = innerHeight;
-    if(y > h * 1.2) return;
-    sho.style.transform = 'translateY(' + (y * 0.18).toFixed(1) + 'px)';
-    sho.style.opacity = Math.max(0, 1 - y / (h * 0.9)).toFixed(3);
-  });
 
   /* ---------- カーソル：筆先と、すぐ消える墨の跡 ---------- */
   if(fine && !reduce){
@@ -398,7 +406,7 @@
         var t = document.createElement('span'); t.textContent = '（' + label[g] + '）' + b.getAttribute('data-r');
         res.appendChild(m); res.appendChild(t);
         if(g === '◎'){ var e = document.createElement('span'); e.className = 'q-why'; e.textContent = 'マーケの最初の一歩は「誰に」。まず払える額で相手を絞り、人数×来る割合×回数で目標に届くかを確かめます。'; res.appendChild(e); }
-        res.classList.remove('in'); void res.offsetWidth; res.classList.add('in');
+        res.classList.remove('shown'); void res.offsetWidth; res.classList.add('shown');
       });
     });
   });
